@@ -76,11 +76,13 @@ function drawEditorWallRect(ctx: CanvasRenderingContext2D, rect: Rect): void {
 }
 
 function drawEditorOneWayArrow(ctx: CanvasRenderingContext2D, gate: OneWayWall): void {
-  const dir = ONE_WAY_VECTORS[gate.orientation];
+  const ori = (gate && typeof (gate as any).orientation === 'string' && (ONE_WAY_VECTORS as any)[(gate as any).orientation]) ? (gate as any).orientation as OneWayOrientation : 'N';
+  const dir = ONE_WAY_VECTORS[ori];
   const cx = gate.x + gate.w / 2;
   const cy = gate.y + gate.h / 2;
-  const span = (gate.orientation === 'E' || gate.orientation === 'W') ? gate.w : gate.h;
-  const thickness = (gate.orientation === 'E' || gate.orientation === 'W') ? gate.h : gate.w;
+  const isEW = (ori === 'E' || ori === 'W');
+  const span = isEW ? gate.w : gate.h;
+  const thickness = isEW ? gate.h : gate.w;
   const length = Math.max(14, Math.min(span * 0.6, thickness * 1.6));
   const shaft = Math.max(4, thickness * 0.45);
 
@@ -2135,29 +2137,6 @@ class LevelEditorImpl implements LevelEditor {
         decorations: []
       } as Level;
     }
-    
-    // Apply editor data to rendering globals
-    const globalState = env.getGlobalState();
-    env.setGlobalState({
-      levelCanvas: {
-        width: this.editorLevelData.canvas?.width ?? globalState.WIDTH,
-        height: this.editorLevelData.canvas?.height ?? globalState.HEIGHT
-      },
-      walls: this.editorLevelData.walls ?? [],
-      sands: this.editorLevelData.sand ?? [],
-      sandsPoly: this.editorLevelData.sandPoly ?? [],
-      waters: this.editorLevelData.water ?? [],
-      watersPoly: this.editorLevelData.waterPoly ?? [],
-      decorations: this.editorLevelData.decorations ?? [],
-      oneWayWalls: this.editorLevelData.oneWayWalls ?? [],
-      hills: this.editorLevelData.hills ?? [],
-      bridges: this.editorLevelData.bridges ?? [],
-      posts: this.editorLevelData.posts ?? [],
-      polyWalls: this.editorLevelData.wallsPoly ?? [],
-      // Use tee/cup as ball/hole preview locations
-      ball: { x: this.editorLevelData.tee.x, y: this.editorLevelData.tee.y, vx: 0, vy: 0, moving: false },
-      hole: { x: this.editorLevelData.cup.x, y: this.editorLevelData.cup.y, r: this.editorLevelData.cup.r }
-    });
   }
 
   render(env: EditorEnv): void {
@@ -2260,11 +2239,16 @@ class LevelEditorImpl implements LevelEditor {
     const hills: Slope[] = Array.isArray((gs as any).hills) ? (gs as any).hills : [];
     const decorations: Decoration[] = Array.isArray((gs as any).decorations) ? (gs as any).decorations : [];
     const walls: Wall[] = Array.isArray((gs as any).walls) ? (gs as any).walls : [];
-    const oneWayWalls: OneWayWall[] = Array.isArray((gs as any).oneWayWalls) ? (gs as any).oneWayWalls : [];
+    // Prefer editorLevelData (authoritative in editor) and fallback to gs
+    const oneWayWalls: OneWayWall[] = Array.isArray(this.editorLevelData?.oneWayWalls)
+      ? (this.editorLevelData.oneWayWalls as OneWayWall[])
+      : (Array.isArray((gs as any).oneWayWalls) ? (gs as any).oneWayWalls : []);
     const polyWalls: Poly[] = Array.isArray((gs as any).polyWalls) ? (gs as any).polyWalls : [];
     const posts: Circle[] = Array.isArray((gs as any).posts) ? (gs as any).posts : [];
     const ball = (gs as any).ball ?? null;
     const hole = (gs as any).hole ?? null;
+
+    
 
     // Terrain before walls
     // Water (rects)
@@ -3443,6 +3427,8 @@ class LevelEditorImpl implements LevelEditor {
     if (this.overlayVisible && this.overlayCanvas && this.overlayAbove) {
       this.renderOverlay(env);
     }
+
+    
 
     if (this.contextMenuVisible && this.contextMenuItems.length > 0) {
       this.renderContextMenu(ctx);
@@ -5495,7 +5481,11 @@ class LevelEditorImpl implements LevelEditor {
         (gs.walls as any[]).push(o);
         if (this.editorLevelData) (this.editorLevelData.walls as any[]).push(o);
       } else if (this.editorDragTool === 'oneWayWall') {
-        const gate: any = { x: sx, y: sy, w: sw, h: sh, rot: 0, orientation: this.currentOneWayOrientation };
+        // Enforce a minimum gate size so the wall is clearly visible even on small drags
+        const minGateSize = 12;
+        const gw = Math.max(minGateSize, sw);
+        const gh = Math.max(minGateSize, sh);
+        const gate: any = { x: sx, y: sy, w: gw, h: gh, rot: 0, orientation: this.currentOneWayOrientation };
         if (!Array.isArray(gs.oneWayWalls)) gs.oneWayWalls = [];
         (gs.oneWayWalls as any[]).push(gate);
         pendingOneWayPrompt = { index: (gs.oneWayWalls as any[]).length - 1, gate };

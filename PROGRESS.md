@@ -21,6 +21,9 @@ This file tracks current focus, next steps, decisions, and planned work. Complet
 - **Runtime Decorations**: aligned runtime flower rendering with the editor so single decorations persist from JSON and display correctly during gameplay. (`src/main.ts`)
 - **Summary UI**: adjusted level summary metadata spacing so the `Par` line no longer overlaps the results panel by dynamically shifting the content block below the metadata stack. (`src/main.ts`)
 
+## Progress (2025-10-12)
+- **Fix — One-way Walls not rendering**: root cause was preview state being overwritten during render and inconsistent source for render. Editor now renders one-way walls from `editorLevelData.oneWayWalls` as the authoritative source, placement enforces a minimum size, and orientation handling is defensive in both editor and runtime. Removed all temporary debug visuals/logging. (`src/editor/levelEditor.ts`, `src/main.ts`)
+
 ## Cross‑cutting — Obstacles Integration Policy (2025-09-22)
 
 - When introducing any new obstacle type, it must be:

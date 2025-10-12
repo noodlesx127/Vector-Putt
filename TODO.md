@@ -115,7 +115,8 @@ Notes:
     - [x] Axis lock for drag-move (Shift constrains)
     - [x] Align/Distribute commands for multi-select (Align Left/Right/Top/Bottom/Center H/V; Distribute H/V)
     - [x] Numeric readout for drafting via bottom Tool Info Bar; in-canvas bubbles minimized to avoid obstruction
-    - [x] Ruler guide lines (drag out from rulers; double-click ruler to clear)
+    - [x] Ruler guide lines (drag out from rulers; double-click ruler to clear)
+
     - [x] Info Bar & Help audit: surface polygon vertex add/remove, marquee Contain/Intersect, overlay quick keys, measure double-click clear, and standard Edit shortcuts in the Info Bar and Help overlay (2025-09-24)
   - [x] Load/Save `levels/*.json` with schema-aware validation
   - [ ] Dev/Admin-only Course Creator (Editor → Editor Tools → "Course Creator")

@@ -2589,7 +2589,8 @@ const ONE_WAY_VECTORS: Record<OneWayOrientation, { x: number; y: number }> = {
 };
 
 function oneWayBlocksCollision(hit: { nx: number; ny: number }, wall: OneWayWall): boolean {
-  const dir = ONE_WAY_VECTORS[wall.orientation];
+  const ori = (wall && typeof (wall as any).orientation === 'string' && (ONE_WAY_VECTORS as any)[(wall as any).orientation]) ? (wall as any).orientation as OneWayOrientation : 'N';
+  const dir = ONE_WAY_VECTORS[ori];
   const dot = hit.nx * dir.x + hit.ny * dir.y;
   return dot > 1e-4;
 }
@@ -2614,11 +2615,13 @@ function drawWallRectBase(ctx: CanvasRenderingContext2D, rect: Wall): void {
 }
 
 function drawOneWayArrow(ctx: CanvasRenderingContext2D, gate: OneWayWall): void {
-  const dir = ONE_WAY_VECTORS[gate.orientation];
+  const ori = (gate && typeof (gate as any).orientation === 'string' && (ONE_WAY_VECTORS as any)[(gate as any).orientation]) ? (gate as any).orientation as OneWayOrientation : 'N';
+  const dir = ONE_WAY_VECTORS[ori];
   const cx = gate.x + gate.w * 0.5;
   const cy = gate.y + gate.h * 0.5;
-  const span = (gate.orientation === 'E' || gate.orientation === 'W') ? gate.w : gate.h;
-  const thickness = (gate.orientation === 'E' || gate.orientation === 'W') ? gate.h : gate.w;
+  const isEW = (ori === 'E' || ori === 'W');
+  const span = isEW ? gate.w : gate.h;
+  const thickness = isEW ? gate.h : gate.w;
   const length = Math.max(14, Math.min(span * 0.6, thickness * 1.6));
   const shaft = Math.max(4, thickness * 0.45);
 
@@ -3417,6 +3420,7 @@ async function testLevelFromEditor(levelData: any): Promise<void> {
       cup: { x: levelData.cup.x, y: levelData.cup.y, r: (typeof levelData.cup.r === 'number' ? levelData.cup.r : 12) },
       canvas: levelData.canvas || { width: WIDTH, height: HEIGHT },
       walls: levelData.walls || [],
+      oneWayWalls: levelData.oneWayWalls || [],
       wallsPoly: levelData.wallsPoly || [],
       posts: Array.isArray(levelData.posts) ? levelData.posts.map((p: any) => ({ ...p, r: (p?.r ?? p?.radius ?? 8) })) : [],
       bridges: levelData.bridges || [],

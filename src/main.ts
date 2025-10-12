@@ -2620,41 +2620,49 @@ function drawOneWayArrow(ctx: CanvasRenderingContext2D, gate: OneWayWall): void 
   const cx = gate.x + gate.w * 0.5;
   const cy = gate.y + gate.h * 0.5;
   const isEW = (ori === 'E' || ori === 'W');
-  const span = isEW ? gate.w : gate.h;
-  const thickness = isEW ? gate.h : gate.w;
-  const length = Math.max(14, Math.min(span * 0.6, thickness * 1.6));
-  const shaft = Math.max(4, thickness * 0.45);
+  const span = Math.max(0, isEW ? gate.w : gate.h);
+  const thickness = Math.max(1, isEW ? gate.h : gate.w);
 
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(Math.atan2(dir.y, dir.x));
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.beginPath();
-  ctx.moveTo(-length * 0.45 + 1.5, -shaft * 0.5 + 1.5);
-  ctx.lineTo(-length * 0.45 + 1.5, shaft * 0.5 + 1.5);
-  ctx.lineTo(length * 0.1 + 1.5, shaft * 0.5 + 1.5);
-  ctx.lineTo(length * 0.1 + 1.5, shaft * 0.9 + 1.5);
-  ctx.lineTo(length * 0.55 + 1.5, 1.5);
-  ctx.lineTo(length * 0.1 + 1.5, -shaft * 0.9 + 1.5);
-  ctx.lineTo(length * 0.1 + 1.5, -shaft * 0.5 + 1.5);
-  ctx.closePath();
-  ctx.fill();
+  const glyphLen = Math.max(10, Math.min(16, thickness * 0.9));
+  const shaft = Math.max(3, thickness * 0.35);
+  const step = Math.max(glyphLen + 8, thickness * 0.9);
+  const count = Math.max(1, Math.min(7, Math.floor((span - 12) / step)));
+  const start = -((count - 1) * step) / 2;
 
-  ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = COLORS.fairwayLine;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(-length * 0.45, -shaft * 0.5);
-  ctx.lineTo(-length * 0.45, shaft * 0.5);
-  ctx.lineTo(length * 0.1, shaft * 0.5);
-  ctx.lineTo(length * 0.1, shaft * 0.9);
-  ctx.lineTo(length * 0.55, 0);
-  ctx.lineTo(length * 0.1, -shaft * 0.9);
-  ctx.lineTo(length * 0.1, -shaft * 0.5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
+  for (let i = 0; i < count; i++) {
+    const offset = start + i * step;
+    ctx.save();
+    ctx.translate(cx + dir.x * offset, cy + dir.y * offset);
+    ctx.rotate(Math.atan2(dir.y, dir.x));
+
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.beginPath();
+    ctx.moveTo(-glyphLen * 0.45 + 1.5, -shaft * 0.5 + 1.5);
+    ctx.lineTo(-glyphLen * 0.45 + 1.5, shaft * 0.5 + 1.5);
+    ctx.lineTo(glyphLen * 0.1 + 1.5, shaft * 0.5 + 1.5);
+    ctx.lineTo(glyphLen * 0.1 + 1.5, shaft * 0.9 + 1.5);
+    ctx.lineTo(glyphLen * 0.55 + 1.5, 1.5);
+    ctx.lineTo(glyphLen * 0.1 + 1.5, -shaft * 0.9 + 1.5);
+    ctx.lineTo(glyphLen * 0.1 + 1.5, -shaft * 0.5 + 1.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = COLORS.fairwayLine;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-glyphLen * 0.45, -shaft * 0.5);
+    ctx.lineTo(-glyphLen * 0.45, shaft * 0.5);
+    ctx.lineTo(glyphLen * 0.1, shaft * 0.5);
+    ctx.lineTo(glyphLen * 0.1, shaft * 0.9);
+    ctx.lineTo(glyphLen * 0.55, 0);
+    ctx.lineTo(glyphLen * 0.1, -shaft * 0.9);
+    ctx.lineTo(glyphLen * 0.1, -shaft * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 // Transient visuals

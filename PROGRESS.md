@@ -24,6 +24,8 @@ This file tracks current focus, next steps, decisions, and planned work. Complet
 ## Progress (2025-10-12)
 - **Fix — One-way Walls not rendering**: root cause was preview state being overwritten during render and inconsistent source for render. Editor now renders one-way walls from `editorLevelData.oneWayWalls` as the authoritative source, placement enforces a minimum size, and orientation handling is defensive in both editor and runtime. Removed all temporary debug visuals/logging. (`src/editor/levelEditor.ts`, `src/main.ts`)
 
+- **Polish — One-way Wall chevrons**: replaced single large arrow with repeated small chevrons along the gate axis to better convey pass-through direction in both editor preview and gameplay render. (`src/editor/levelEditor.ts::drawEditorOneWayArrow`, `src/main.ts::drawOneWayArrow`)
+
 ## Cross‑cutting — Obstacles Integration Policy (2025-09-22)
 
 - When introducing any new obstacle type, it must be:

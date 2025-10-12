@@ -1,4 +1,4 @@
- import CHANGELOG_RAW from '../CHANGELOG.md?raw';
+import CHANGELOG_RAW from '../CHANGELOG.md?raw';
 import firebaseManager, { firebaseLeaderboardStore } from './firebase';
 import type { LeaderboardEntry, LeaderboardSettings, LeaderboardBoard } from './firebase/FirebaseLeaderboardStore';
 import { levelEditor } from './editor/levelEditor';
@@ -82,7 +82,7 @@ async function ensureUserSyncedWithFirebase(): Promise<void> {
     console.error('ensureUserSyncedWithFirebase failed:', e);
   }
 }
-
+ 
 function getUsername(): string {
   return (userProfile.name || '').trim() || 'Player';
 }
@@ -1936,30 +1936,35 @@ let leaderboardsAdminBoardsToken: symbol | null = null;
 let leaderboardsAdminSettingsToken: symbol | null = null;
 
 // Admin Game Settings state
-type GameSettingsField = 'slope' | 'friction' | 'sand' | 'baseline' | 'turnPenalty' | 'hillBump' | 'bankWeight';
+type GameSettingsField = 'slope' | 'friction' | 'sand' | 'baseline' | 'turnPenalty' | 'hillBump' | 'bankWeight' | 'ballRadius';
 type GameSettingsHotspot = { kind: 'minus' | 'plus' | 'slider' | 'save' | 'cancel' | 'back' | 'defaults' | 'previous'; field?: GameSettingsField; x: number; y: number; w: number; h: number };
 let gameSettingsHotspots: GameSettingsHotspot[] = [];
-let gameSettingsState: { slopeAccel: number; frictionK: number; sandMultiplier: number; baselineShotPx: number; turnPenaltyPerTurn: number; hillBump: number; bankWeight: number } = {
+let gameSettingsState: { slopeAccel: number; frictionK: number; sandMultiplier: number; baselineShotPx: number; turnPenaltyPerTurn: number; hillBump: number; bankWeight: number; ballRadius: number } = {
   slopeAccel: 720,
   frictionK: 1.2,
   sandMultiplier: 6.0,
   baselineShotPx: 320,
   turnPenaltyPerTurn: 0.08,
   hillBump: 0.2,
-  bankWeight: 0.12
+  bankWeight: 0.12,
+  ballRadius: 8
 };
 
 // Defaults and previous snapshot
-const GAME_SETTINGS_DEFAULTS: { slopeAccel: number; frictionK: number; sandMultiplier: number; baselineShotPx: number; turnPenaltyPerTurn: number; hillBump: number; bankWeight: number } = {
+const GAME_SETTINGS_DEFAULTS: { slopeAccel: number; frictionK: number; sandMultiplier: number; baselineShotPx: number; turnPenaltyPerTurn: number; hillBump: number; bankWeight: number; ballRadius: number } = {
   slopeAccel: 720,
   frictionK: 1.2,
   sandMultiplier: 6.0,
   baselineShotPx: 320,
   turnPenaltyPerTurn: 0.08,
   hillBump: 0.2,
-  bankWeight: 0.12
+  bankWeight: 0.12,
+  ballRadius: 8
 };
-let gameSettingsPrev: { slopeAccel: number; frictionK: number; sandMultiplier: number; baselineShotPx: number; turnPenaltyPerTurn: number; hillBump: number; bankWeight: number } | null = null;
+let gameSettingsPrev: { slopeAccel: number; frictionK: number; sandMultiplier: number; baselineShotPx: number; turnPenaltyPerTurn: number; hillBump: number; bankWeight: number; ballRadius: number } | null = null;
+const BALL_RADIUS_MIN = 6;
+const BALL_RADIUS_MAX = 16;
+let ballRadiusSetting = GAME_SETTINGS_DEFAULTS.ballRadius;
 
 // Level Management state and hotspots
 type LevelManagementHotspot = {
@@ -2360,6 +2365,15 @@ let hillJamPosFrames = 0;
 let jamLastX = 0, jamLastY = 0;
 const levelCache = new Map<string, Level>();
 
+const ball = {
+  x: WIDTH * 0.3,
+  y: HEIGHT * 0.6,
+  r: GAME_SETTINGS_DEFAULTS.ballRadius,
+  vx: 0,
+  vy: 0,
+  moving: false,
+};
+
 // User profile (minimal local profile)
 type UserRole = 'admin' | 'user';
 type UserProfile = { name: string; role: UserRole; id?: string };
@@ -2471,10 +2485,21 @@ let firebaseReady = false;
         gameSettingsState.turnPenaltyPerTurn = typeof gs.turnPenaltyPerTurn === 'number' ? gs.turnPenaltyPerTurn : gameSettingsState.turnPenaltyPerTurn;
         gameSettingsState.hillBump = typeof gs.hillBump === 'number' ? gs.hillBump : gameSettingsState.hillBump;
         gameSettingsState.bankWeight = typeof gs.bankWeight === 'number' ? gs.bankWeight : gameSettingsState.bankWeight;
+        const radius = typeof gs.ballRadius === 'number' ? Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gs.ballRadius)) : gameSettingsState.ballRadius;
+        gameSettingsState.ballRadius = radius;
+        ballRadiusSetting = radius;
+        ball.r = radius;
+      } else {
+        ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gameSettingsState.ballRadius));
+        gameSettingsState.ballRadius = ballRadiusSetting;
+        ball.r = ballRadiusSetting;
       }
     } catch (e) {
       console.warn('Failed to load global game settings; using defaults', e);
     }
+    ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, ballRadiusSetting));
+    gameSettingsState.ballRadius = ballRadiusSetting;
+    ball.r = ballRadiusSetting;
   } catch (e) {
     console.error('Failed to initialize Firebase services', e);
   }
@@ -2513,6 +2538,8 @@ type Wall = { x: number; y: number; w: number; h: number };
 type Rect = { x: number; y: number; w: number; h: number };
 type Circle = { x: number; y: number; r: number };
 type Poly = { points: number[] };
+type OneWayOrientation = 'N' | 'E' | 'S' | 'W';
+type OneWayWall = Wall & { orientation: OneWayOrientation };
 type Decoration = { x: number; y: number; w: number; h: number; kind: 'flowers' };
 type Slope = { x: number; y: number; w: number; h: number; dir: 'N'|'S'|'E'|'W'|'NE'|'NW'|'SE'|'SW'; strength?: number; falloff?: number };
 type Level = {
@@ -2522,6 +2549,7 @@ type Level = {
   tee: { x: number; y: number };
   cup: { x: number; y: number; r: number };
   walls: Wall[];
+  oneWayWalls?: OneWayWall[];
   sand?: Rect[];
   sandPoly?: Poly[];
   water?: Rect[];
@@ -2538,16 +2566,6 @@ type Level = {
     modified?: string;
   };
 };
-
-const ball = {
-  x: WIDTH * 0.3,
-  y: HEIGHT * 0.6,
-  r: 8,
-  vx: 0,
-  vy: 0,
-  moving: false,
-};
-
 const hole = { x: WIDTH * 0.75, y: HEIGHT * 0.4, r: 12 };
 let walls: Wall[] = [];
 let sands: Rect[] = [];
@@ -2557,10 +2575,84 @@ let watersPoly: Poly[] = [];
 let bridges: Rect[] = [];
 let posts: Circle[] = [];
 let polyWalls: Poly[] = [];
+let oneWayWalls: OneWayWall[] = [];
 let decorations: Decoration[] = [];
 let hills: Slope[] = [];
 // Logical level canvas size from level JSON; defaults to actual canvas size
 let levelCanvas = { width: WIDTH, height: HEIGHT };
+
+const ONE_WAY_VECTORS: Record<OneWayOrientation, { x: number; y: number }> = {
+  N: { x: 0, y: -1 },
+  E: { x: 1, y: 0 },
+  S: { x: 0, y: 1 },
+  W: { x: -1, y: 0 }
+};
+
+function oneWayBlocksCollision(hit: { nx: number; ny: number }, wall: OneWayWall): boolean {
+  const dir = ONE_WAY_VECTORS[wall.orientation];
+  const dot = hit.nx * dir.x + hit.ny * dir.y;
+  return dot > 1e-4;
+}
+
+function drawWallRectBase(ctx: CanvasRenderingContext2D, rect: Wall): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.24)';
+  ctx.fillRect(rect.x + 2, rect.y + 2, Math.max(0, rect.w - 3), Math.max(0, rect.h - 3));
+  ctx.fillStyle = COLORS.wallFill;
+  ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'bevel';
+  ctx.miterLimit = 2.5;
+  ctx.strokeStyle = COLORS.wallStroke;
+  ctx.strokeRect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2);
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.beginPath();
+  ctx.moveTo(rect.x + 1, rect.y + 1);
+  ctx.lineTo(rect.x + rect.w - 1, rect.y + 1);
+  ctx.moveTo(rect.x + 1, rect.y + 1);
+  ctx.lineTo(rect.x + 1, rect.y + rect.h - 1);
+  ctx.stroke();
+}
+
+function drawOneWayArrow(ctx: CanvasRenderingContext2D, gate: OneWayWall): void {
+  const dir = ONE_WAY_VECTORS[gate.orientation];
+  const cx = gate.x + gate.w * 0.5;
+  const cy = gate.y + gate.h * 0.5;
+  const span = (gate.orientation === 'E' || gate.orientation === 'W') ? gate.w : gate.h;
+  const thickness = (gate.orientation === 'E' || gate.orientation === 'W') ? gate.h : gate.w;
+  const length = Math.max(14, Math.min(span * 0.6, thickness * 1.6));
+  const shaft = Math.max(4, thickness * 0.45);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(Math.atan2(dir.y, dir.x));
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath();
+  ctx.moveTo(-length * 0.45 + 1.5, -shaft * 0.5 + 1.5);
+  ctx.lineTo(-length * 0.45 + 1.5, shaft * 0.5 + 1.5);
+  ctx.lineTo(length * 0.1 + 1.5, shaft * 0.5 + 1.5);
+  ctx.lineTo(length * 0.1 + 1.5, shaft * 0.9 + 1.5);
+  ctx.lineTo(length * 0.55 + 1.5, 1.5);
+  ctx.lineTo(length * 0.1 + 1.5, -shaft * 0.9 + 1.5);
+  ctx.lineTo(length * 0.1 + 1.5, -shaft * 0.5 + 1.5);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = COLORS.fairwayLine;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-length * 0.45, -shaft * 0.5);
+  ctx.lineTo(-length * 0.45, shaft * 0.5);
+  ctx.lineTo(length * 0.1, shaft * 0.5);
+  ctx.lineTo(length * 0.1, shaft * 0.9);
+  ctx.lineTo(length * 0.55, 0);
+  ctx.lineTo(length * 0.1, -shaft * 0.9);
+  ctx.lineTo(length * 0.1, -shaft * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
 
 // Transient visuals
 type SplashFx = { x: number; y: number; age: number };
@@ -2770,7 +2862,6 @@ let hoverCourseDev = false;
 let hoverCourseUserLevels = false;
 let hoverCourseBack = false;
 let hoverChangelogBack = false;
-let hoverSummaryBack = false;
 let hoverOptionsBack = false;
 let hoverOptionsVolMinus = false;
 let hoverOptionsVolPlus = false;
@@ -3075,6 +3166,7 @@ async function playUserLevel(level: UserLevelEntry): Promise<void> {
     courseStartMs = null;
     holeStartMs = null;
     activeCourseId = null;
+    summaryOrigin = 'userLevels';
 
     // Load level data directly
     await loadLevelFromData(levelData);
@@ -3290,6 +3382,16 @@ async function loadLevelFromData(levelData: any): Promise<void> {
     // Store in level cache and load
     const tempPath = `user-level-${Date.now()}`;
     levelCache.set(tempPath, tempLevel);
+
+    // Configure single-level session state
+    singleLevelMode = true;
+    activeCourseId = null;
+    levelPaths = [tempPath];
+    levelBoardIds = [null];
+    currentLevelIndex = 0;
+    courseScores = [];
+    courseTimes = [];
+    coursePars = [tempLevel.par ?? 3];
     await loadLevel(tempPath);
     
     console.log('Loaded user level data successfully');
@@ -3493,6 +3595,301 @@ const CLICK_SWALLOW_MS = 180; // shorten delay for snappier feel
 
 let previousGameState: 'menu' | 'course' | 'options' | 'users' | 'changelog' | 'loading' | 'play' | 'sunk' | 'summary' | 'levelEditor' | 'adminMenu' | 'levelManagement' = 'menu';
 
+type SummaryMode = 'course' | 'level';
+let summaryMode: SummaryMode = 'course';
+let summaryOrigin: 'courseSelect' | 'userLevels' | null = null;
+type SummaryHotspot = { action: 'restart' | 'mainMenu' | 'backToUserLevels' | 'backToCourseSelect'; x: number; y: number; w: number; h: number };
+let summaryHotspots: SummaryHotspot[] = [];
+let summaryFocusIndex = 0;
+let summaryScrollOffset = 0;
+const SUMMARY_ROW_HEIGHT = 22;
+const SUMMARY_ROWS_PADDING_TOP = 12;
+const SUMMARY_TOTAL_BLOCK_HEIGHT = 60;
+
+function resetSummaryHotspots(): void {
+  summaryHotspots = [];
+  summaryFocusIndex = 0;
+  summaryScrollOffset = 0;
+}
+
+function getSummaryLayout(): {
+  panelX: number;
+  panelY: number;
+  panelW: number;
+  panelH: number;
+  contentX: number;
+  contentY: number;
+  contentW: number;
+  contentH: number;
+} {
+  const panelW = Math.min(780, WIDTH - 80);
+  const panelH = Math.min(540, HEIGHT - 120);
+  const panelX = Math.floor((WIDTH - panelW) / 2);
+  const panelY = Math.floor((HEIGHT - panelH) / 2);
+  const contentX = panelX + 24;
+  const contentY = panelY + 130;
+  const contentW = Math.floor(panelW * 0.55);
+  const contentH = panelH - 220;
+  return { panelX, panelY, panelW, panelH, contentX, contentY, contentW, contentH };
+}
+
+function getCourseSummaryScrollMetrics(contentHeight: number): { viewportHeight: number; maxScroll: number } {
+  const viewportHeight = Math.max(0, contentHeight - SUMMARY_TOTAL_BLOCK_HEIGHT - SUMMARY_ROWS_PADDING_TOP);
+  const totalRowHeight = levelPaths.length * SUMMARY_ROW_HEIGHT;
+  const maxScroll = Math.max(0, totalRowHeight - viewportHeight);
+  return { viewportHeight, maxScroll };
+}
+
+function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
+  ctx.fillStyle = 'rgba(8, 12, 18, 0.88)';
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+  const layout = getSummaryLayout();
+  let { panelX, panelY, panelW, panelH, contentX, contentY, contentW, contentH } = layout;
+
+  ctx.fillStyle = 'rgba(20, 30, 40, 0.95)';
+  ctx.fillRect(panelX, panelY, panelW, panelH);
+  ctx.strokeStyle = 'rgba(100, 150, 200, 0.55)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(panelX + 0.5, panelY + 0.5, panelW - 1, panelH - 1);
+
+  const title = summaryMode === 'course' ? 'Course Summary' : 'Level Summary';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.font = '28px system-ui, sans-serif';
+  ctx.fillText(title, panelX + panelW / 2, panelY + 18);
+
+  const username = (userProfile?.name || 'Player').trim() || 'Player';
+  ctx.textAlign = 'left';
+  ctx.font = '16px system-ui, sans-serif';
+  ctx.fillStyle = '#cfd2cf';
+  let metaY = panelY + 62;
+  let metaBottom = metaY;
+  const metaX = panelX + 28;
+  ctx.fillText(`Player: ${username}`, metaX, metaY);
+  metaY += 20;
+  if (summaryMode === 'course') {
+    const elapsed = courseTimes.reduce((sum, t) => sum + (typeof t === 'number' ? t : 0), 0);
+    const durationText = elapsed > 0 ? `${Math.floor(elapsed / 60000)}m ${(Math.floor(elapsed / 1000) % 60).toString().padStart(2, '0')}s` : '—';
+    ctx.fillText(`Course: ${courseInfo.title || 'Untitled Course'}`, metaX, metaY);
+    metaY += 20;
+    ctx.fillText(`Total Time: ${durationText}`, metaX, metaY);
+    metaY += 20;
+    metaBottom = metaY;
+  } else {
+    ctx.fillText(`Level: ${courseInfo.title || 'User Level'}`, metaX, metaY);
+    metaY += 20;
+    const s = courseScores[currentLevelIndex] ?? strokes;
+    ctx.fillText(`Strokes: ${s}`, metaX, metaY);
+    metaY += 20;
+    const parValue = coursePars[currentLevelIndex] ?? courseInfo.par;
+    ctx.fillText(`Par: ${parValue ?? '—'}`, metaX, metaY);
+    metaY += 20;
+    metaBottom = metaY;
+  }
+
+  const desiredContentTop = metaBottom + 8;
+  if (contentY < desiredContentTop) {
+    const shift = desiredContentTop - contentY;
+    contentY += shift;
+    contentH = Math.max(0, contentH - shift);
+  }
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.fillRect(contentX, contentY, contentW, contentH);
+  ctx.strokeStyle = 'rgba(100, 150, 200, 0.35)';
+  ctx.strokeRect(contentX + 0.5, contentY + 0.5, contentW - 1, contentH - 1);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(contentX, contentY, contentW, contentH);
+  ctx.clip();
+
+  if (summaryMode === 'course') {
+    ctx.font = '16px system-ui, sans-serif';
+    const { viewportHeight, maxScroll } = getCourseSummaryScrollMetrics(contentH);
+    if (summaryScrollOffset > maxScroll) summaryScrollOffset = maxScroll;
+    const rowsViewportTop = contentY + SUMMARY_ROWS_PADDING_TOP;
+    const rowsViewportBottom = rowsViewportTop + viewportHeight;
+    let rowY = rowsViewportTop - summaryScrollOffset;
+    for (let i = 0; i < levelPaths.length; i++) {
+      const s = courseScores[i] ?? 0;
+      const p = coursePars[i] ?? 0;
+      const d = s - p;
+      const deltaText = d === 0 ? 'E' : (d > 0 ? `+${d}` : `${d}`);
+      const color = d === 0 ? '#ffffff' : (d > 0 ? '#ff9a9a' : '#9aff9a');
+      if (rowY <= rowsViewportBottom) {
+        ctx.fillStyle = color;
+        ctx.fillText(`Hole ${i + 1}`, contentX + 16, rowY);
+        ctx.fillStyle = '#cfd2cf';
+        ctx.fillText(`Par ${p}`, contentX + 110, rowY);
+        ctx.fillText(`Strokes ${s}`, contentX + 194, rowY);
+        ctx.fillStyle = color;
+        ctx.fillText(deltaText, contentX + 320, rowY);
+      }
+      rowY += SUMMARY_ROW_HEIGHT;
+      if (rowY > rowsViewportBottom + SUMMARY_ROW_HEIGHT) {
+        break;
+      }
+    }
+
+    const total = courseScores.reduce((a, b) => a + (b ?? 0), 0);
+    const parTotal = coursePars.reduce((a, b) => a + (b ?? 0), 0);
+    const totalDelta = total - parTotal;
+    const totalDeltaText = totalDelta === 0 ? 'E' : (totalDelta > 0 ? `+${totalDelta}` : `${totalDelta}`);
+    const totalColor = totalDelta === 0 ? '#ffffff' : (totalDelta > 0 ? '#ff9a9a' : '#9aff9a');
+    ctx.fillStyle = totalColor;
+    ctx.fillText(`Total: ${total} (Par ${parTotal}, ${totalDeltaText})`, contentX + 16, contentY + contentH - 40);
+  } else {
+    summaryScrollOffset = 0;
+    ctx.font = '18px system-ui, sans-serif';
+    const s = courseScores[currentLevelIndex] ?? strokes;
+    const p = coursePars[currentLevelIndex] ?? courseInfo.par;
+    const d = s - p;
+    const deltaText = d === 0 ? 'Even Par' : (d > 0 ? `${d} Over` : `${Math.abs(d)} Under`);
+    const color = d === 0 ? '#ffffff' : (d > 0 ? '#ff9a9a' : '#9aff9a');
+    ctx.fillStyle = color;
+    ctx.fillText(`Final Score: ${s} (Par ${p})`, contentX + 16, contentY + 18);
+    ctx.fillText(deltaText, contentX + 16, contentY + 48);
+    ctx.font = '16px system-ui, sans-serif';
+    ctx.fillStyle = '#cfd2cf';
+    ctx.fillText('Time tracking not yet available for single-level runs.', contentX + 16, contentY + 88);
+  }
+
+  ctx.restore();
+
+  const leaderboardW = panelW - contentW - 48;
+  const leaderboardX = contentX + contentW + 24;
+  const leaderboardY = panelY + 130;
+  const leaderboardTitle = summaryMode === 'course' ? 'Course Leaderboard' : 'Level Leaderboard';
+  const boardId = summaryMode === 'course' ? activeCourseId : (levelBoardIds[currentLevelIndex] || null);
+  const rows = summaryMode === 'course'
+    ? (activeCourseId && courseLeaderboardCourseId === activeCourseId ? courseLeaderboardRows : [])
+    : (boardId && levelLeaderboardBoardId === boardId ? levelLeaderboardRows : []);
+  const loading = summaryMode === 'course'
+    ? (activeCourseId ? (courseLeaderboardCourseId === activeCourseId ? courseLeaderboardLoading : false) : false)
+    : (boardId ? (levelLeaderboardBoardId === boardId ? levelLeaderboardLoading : false) : false);
+
+  drawLeaderboardPanel(ctx, {
+    x: leaderboardX,
+    y: leaderboardY,
+    width: Math.max(280, leaderboardW),
+    title: leaderboardTitle,
+    rows,
+    loading,
+    emptyMessage: 'No entries yet',
+    maxRows: 6
+  });
+
+  renderSummaryButtons(ctx, panelX, panelY, panelW, panelH);
+}
+
+function renderSummaryButtons(ctx: CanvasRenderingContext2D, panelX: number, panelY: number, panelW: number, panelH: number): void {
+  const buttonY = panelY + panelH - 68;
+  const buttons: Array<{ label: string; action: SummaryHotspot['action']; primary?: boolean }> = [];
+
+  buttons.push({ label: 'Restart', action: 'restart', primary: true });
+  if (summaryOrigin === 'userLevels') {
+    buttons.push({ label: 'User Levels', action: 'backToUserLevels' });
+  } else if (summaryOrigin === 'courseSelect' && summaryMode === 'course') {
+    buttons.push({ label: 'Course Select', action: 'backToCourseSelect' });
+  }
+  buttons.push({ label: 'Main Menu', action: 'mainMenu' });
+
+  const buttonGap = 16;
+  const buttonWidth = 150;
+  const totalWidth = buttons.length * buttonWidth + (buttons.length - 1) * buttonGap;
+  let x = Math.floor(panelX + (panelW - totalWidth) / 2);
+
+  summaryHotspots = [];
+
+  buttons.forEach((btn, index) => {
+    const w = buttonWidth;
+    const h = 40;
+    const focused = summaryFocusIndex === index;
+    ctx.fillStyle = btn.primary ? 'rgba(120, 190, 255, 0.25)' : 'rgba(255,255,255,0.08)';
+    if (focused) ctx.fillStyle = 'rgba(120, 190, 255, 0.35)';
+    ctx.fillRect(x, buttonY, w, h);
+    ctx.strokeStyle = btn.primary ? '#7abfff' : '#cfd2cf';
+    ctx.lineWidth = focused ? 2 : 1.5;
+    ctx.strokeRect(x + 0.5, buttonY + 0.5, w - 1, h - 1);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '16px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(btn.label, x + w / 2, buttonY + h / 2 + 0.5);
+    summaryHotspots.push({ action: btn.action, x, y: buttonY, w, h });
+    x += w + buttonGap;
+  });
+
+  if (summaryHotspots.length > 0) {
+    summaryFocusIndex = Math.max(0, Math.min(summaryFocusIndex, summaryHotspots.length - 1));
+  }
+}
+
+function handleSummaryAction(action: SummaryHotspot['action']): void {
+  switch (action) {
+    case 'restart':
+      restartFromSummary();
+      break;
+    case 'mainMenu':
+      goToMainMenuFromSummary();
+      break;
+    case 'backToUserLevels':
+      summaryTimer = null;
+      paused = false;
+      isAiming = false;
+      summaryOrigin = null;
+      gameState = 'userLevels';
+      resetSummaryHotspots();
+      break;
+    case 'backToCourseSelect':
+      summaryTimer = null;
+      paused = false;
+      isAiming = false;
+      summaryOrigin = null;
+      gameState = 'course';
+      resetSummaryHotspots();
+      break;
+  }
+}
+
+function restartFromSummary(): void {
+  paused = false;
+  isAiming = false;
+  summaryTimer = null;
+  transitioning = false;
+  courseStartMs = null;
+  courseScores = [];
+  courseTimes = [];
+  coursePars = [];
+  if (!singleLevelMode) {
+    currentLevelIndex = 0;
+    preloadLevelByIndex(1);
+    loadLevelByIndex(currentLevelIndex).catch(console.error);
+  } else if (currentLevelPath) {
+    loadLevel(currentLevelPath).catch(console.error);
+  }
+  gameState = 'play';
+  resetSummaryHotspots();
+}
+
+function goToMainMenuFromSummary(): void {
+  paused = false;
+  isAiming = false;
+  ball.vx = 0;
+  ball.vy = 0;
+  ball.moving = false;
+  summaryTimer = null;
+  transitioning = false;
+  holeRecorded = true;
+  singleLevelMode = false;
+  summaryOrigin = null;
+  gameState = 'menu';
+  resetSummaryHotspots();
+}
+
 // Hover state trackers for various panels
 let hoverUsersBtnKind: UsersHotspot['kind'] | null = null;
 let hoverUsersListIndex: number | null = null;
@@ -3623,12 +4020,14 @@ function advanceAfterSunk() {
   const isLastHole = courseInfo.index >= courseInfo.total;
   if (summaryTimer !== null) { clearTimeout(summaryTimer); summaryTimer = null; }
   if (isLastHole) {
+    summaryMode = singleLevelMode ? 'level' : 'course';
     const totalStrokes = courseScores.reduce((sum, value) => sum + (typeof value === 'number' ? value : 0), 0);
     const totalTimeFromHoles = courseTimes.reduce((sum, value) => sum + (typeof value === 'number' ? value : 0), 0);
     const fallbackCourseTime = courseStartMs != null ? Math.max(0, Date.now() - courseStartMs) : null;
     const totalTimeMs = totalTimeFromHoles > 0 ? totalTimeFromHoles : fallbackCourseTime;
     submitCourseLeaderboard(totalStrokes, totalTimeMs);
     gameState = 'summary';
+    resetSummaryHotspots();
     transitioning = false;
   } else if (!singleLevelMode) {
     const next = currentLevelIndex + 1;
@@ -3661,6 +4060,7 @@ async function startCourseFromFile(courseJsonPath: string): Promise<void> {
       courseLeaderboardRequestToken = null;
       coursePars = [];
       currentLevelIndex = 0;
+      summaryOrigin = 'courseSelect';
       gameState = 'loading';
       // Ensure first two levels are loaded before switching to play
       await Promise.all([
@@ -3759,6 +4159,7 @@ async function startDevCourseFromFirebase(): Promise<void> {
   coursePars = [];
   currentLevelIndex = 0;
   singleLevelMode = false;
+  summaryOrigin = 'courseSelect';
   gameState = 'loading';
   await loadLevel(levelPaths[0]);
   gameState = 'play';
@@ -4068,6 +4469,7 @@ canvas.addEventListener('mousedown', (e) => {
               bridges,
               posts,
               polyWalls,
+              oneWayWalls,
               userProfile
             }),
             setGlobalState: (state: any) => {
@@ -4082,6 +4484,7 @@ canvas.addEventListener('mousedown', (e) => {
               if (state.bridges) bridges = state.bridges;
               if (state.posts) posts = state.posts;
               if (state.polyWalls) polyWalls = state.polyWalls;
+              if (state.oneWayWalls) oneWayWalls = state.oneWayWalls;
               if (state.ball) { ball.x = state.ball.x; ball.y = state.ball.y; ball.vx = state.ball.vx; ball.vy = state.ball.vy; ball.moving = state.ball.moving; }
               if (state.hole) { hole.x = state.hole.x; hole.y = state.hole.y; if (state.hole.r !== undefined) (hole as any).r = state.hole.r; }
             },
@@ -4297,6 +4700,7 @@ canvas.addEventListener('mousedown', (e) => {
         bridges,
         posts,
         polyWalls,
+        oneWayWalls,
         userProfile
       }),
       setGlobalState: (state: any) => {
@@ -4311,6 +4715,7 @@ canvas.addEventListener('mousedown', (e) => {
         if (state.bridges) bridges = state.bridges;
         if (state.posts) posts = state.posts;
         if (state.polyWalls) polyWalls = state.polyWalls;
+        if (state.oneWayWalls) oneWayWalls = state.oneWayWalls;
         if (state.ball) { ball.x = state.ball.x; ball.y = state.ball.y; ball.vx = state.ball.vx; ball.vy = state.ball.vy; ball.moving = state.ball.moving; }
         if (state.hole) { hole.x = state.hole.x; hole.y = state.hole.y; if (state.hole.r !== undefined) (hole as any).r = state.hole.r; }
       },
@@ -4401,16 +4806,23 @@ canvas.addEventListener('mousedown', (e) => {
                   gameSettingsState.turnPenaltyPerTurn = typeof gs.turnPenaltyPerTurn === 'number' ? gs.turnPenaltyPerTurn : gameSettingsState.turnPenaltyPerTurn;
                   gameSettingsState.hillBump = typeof gs.hillBump === 'number' ? gs.hillBump : gameSettingsState.hillBump;
                   gameSettingsState.bankWeight = typeof gs.bankWeight === 'number' ? gs.bankWeight : gameSettingsState.bankWeight;
+                  const radius = typeof gs.ballRadius === 'number' ? Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gs.ballRadius)) : gameSettingsState.ballRadius;
+                  gameSettingsState.ballRadius = radius;
+                  ballRadiusSetting = radius;
                 } else {
                   gameSettingsState.slopeAccel = physicsSlopeAccel;
                   gameSettingsState.frictionK = physicsFrictionK;
                   gameSettingsState.sandMultiplier = physicsSandMultiplier;
+                  ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gameSettingsState.ballRadius));
+                  gameSettingsState.ballRadius = ballRadiusSetting;
                   // keep defaults for heuristic coefficients
                 }
               } else {
                 gameSettingsState.slopeAccel = physicsSlopeAccel;
                 gameSettingsState.frictionK = physicsFrictionK;
                 gameSettingsState.sandMultiplier = physicsSandMultiplier;
+                ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gameSettingsState.ballRadius));
+                gameSettingsState.ballRadius = ballRadiusSetting;
               }
               // snapshot previous for quick revert
               gameSettingsPrev = {
@@ -4421,7 +4833,10 @@ canvas.addEventListener('mousedown', (e) => {
                 turnPenaltyPerTurn: gameSettingsState.turnPenaltyPerTurn,
                 hillBump: gameSettingsState.hillBump,
                 bankWeight: gameSettingsState.bankWeight,
+                ballRadius: gameSettingsState.ballRadius
               };
+              ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gameSettingsState.ballRadius));
+              ball.r = ballRadiusSetting;
               gameState = 'gameSettings';
             } catch (e) {
               console.error('Failed to load game settings', e);
@@ -4456,6 +4871,11 @@ canvas.addEventListener('mousedown', (e) => {
           if (field === 'turnPenalty') gameSettingsState.turnPenaltyPerTurn = +(0.00 + t * (0.30 - 0.00)).toFixed(3);
           if (field === 'hillBump') gameSettingsState.hillBump = +(0.00 + t * (1.00 - 0.00)).toFixed(2);
           if (field === 'bankWeight') gameSettingsState.bankWeight = +(0.00 + t * (0.50 - 0.00)).toFixed(2);
+          if (field === 'ballRadius') {
+            gameSettingsState.ballRadius = Math.round(BALL_RADIUS_MIN + t * (BALL_RADIUS_MAX - BALL_RADIUS_MIN));
+            ballRadiusSetting = gameSettingsState.ballRadius;
+            ball.r = ballRadiusSetting;
+          }
         };
         if (hs.kind === 'minus' && hs.field) {
           if (hs.field === 'slope') gameSettingsState.slopeAccel = clamp(gameSettingsState.slopeAccel - 20, 200, 2000);
@@ -4465,6 +4885,11 @@ canvas.addEventListener('mousedown', (e) => {
           if (hs.field === 'turnPenalty') gameSettingsState.turnPenaltyPerTurn = clamp(+((gameSettingsState.turnPenaltyPerTurn - 0.01).toFixed(3)), 0.00, 0.30);
           if (hs.field === 'hillBump') gameSettingsState.hillBump = clamp(+((gameSettingsState.hillBump - 0.02).toFixed(2)), 0.00, 1.00);
           if (hs.field === 'bankWeight') gameSettingsState.bankWeight = clamp(+((gameSettingsState.bankWeight - 0.01).toFixed(2)), 0.00, 0.50);
+          if (hs.field === 'ballRadius') {
+            gameSettingsState.ballRadius = clamp(gameSettingsState.ballRadius - 1, BALL_RADIUS_MIN, BALL_RADIUS_MAX);
+            ballRadiusSetting = gameSettingsState.ballRadius;
+            ball.r = ballRadiusSetting;
+          }
           return;
         }
         if (hs.kind === 'plus' && hs.field) {
@@ -4475,6 +4900,11 @@ canvas.addEventListener('mousedown', (e) => {
           if (hs.field === 'turnPenalty') gameSettingsState.turnPenaltyPerTurn = clamp(+((gameSettingsState.turnPenaltyPerTurn + 0.01).toFixed(3)), 0.00, 0.30);
           if (hs.field === 'hillBump') gameSettingsState.hillBump = clamp(+((gameSettingsState.hillBump + 0.02).toFixed(2)), 0.00, 1.00);
           if (hs.field === 'bankWeight') gameSettingsState.bankWeight = clamp(+((gameSettingsState.bankWeight + 0.01).toFixed(2)), 0.00, 0.50);
+          if (hs.field === 'ballRadius') {
+            gameSettingsState.ballRadius = clamp(gameSettingsState.ballRadius + 1, BALL_RADIUS_MIN, BALL_RADIUS_MAX);
+            ballRadiusSetting = gameSettingsState.ballRadius;
+            ball.r = ballRadiusSetting;
+          }
           return;
         }
         if (hs.kind === 'slider' && hs.field) {
@@ -4487,6 +4917,8 @@ canvas.addEventListener('mousedown', (e) => {
             if (!ok) return;
             // restore defaults locally (requires Save to persist)
             gameSettingsState = { ...GAME_SETTINGS_DEFAULTS };
+            ballRadiusSetting = gameSettingsState.ballRadius;
+            ball.r = ballRadiusSetting;
             showUiToast('Defaults applied (Save to persist)');
           })();
           return;
@@ -4497,6 +4929,8 @@ canvas.addEventListener('mousedown', (e) => {
             const ok = await showUiConfirm('Restore the settings snapshot captured when you opened this screen? You can Save to persist or Cancel to discard.', 'Restore Previous');
             if (!ok) return;
             gameSettingsState = { ...gameSettingsPrev } as any;
+            ballRadiusSetting = gameSettingsState.ballRadius;
+            ball.r = ballRadiusSetting;
             showUiToast('Previous settings applied (Save to persist)');
           })();
           return;
@@ -4513,12 +4947,15 @@ canvas.addEventListener('mousedown', (e) => {
                 baselineShotPx: gameSettingsState.baselineShotPx,
                 turnPenaltyPerTurn: gameSettingsState.turnPenaltyPerTurn,
                 hillBump: gameSettingsState.hillBump,
-                bankWeight: gameSettingsState.bankWeight
+                bankWeight: gameSettingsState.bankWeight,
+                ballRadius: gameSettingsState.ballRadius
               });
               // Apply runtime
               physicsSlopeAccel = gameSettingsState.slopeAccel;
               physicsFrictionK = gameSettingsState.frictionK;
               physicsSandMultiplier = gameSettingsState.sandMultiplier;
+              ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gameSettingsState.ballRadius));
+              ball.r = ballRadiusSetting;
               showUiToast('Game settings saved');
             } catch (e) {
               console.error('Failed to save game settings', e);
@@ -4687,9 +5124,9 @@ canvas.addEventListener('mousedown', (e) => {
       return;
     }
   }
-  // Click-to-continue via mousedown for immediate feedback
-  if (!paused && gameState === 'sunk') { advanceAfterSunk(); return; }
-  // Do not handle summary actions on mousedown to avoid double-trigger with click
+  // Do not auto-advance on mousedown; use click to advance from sunk banner
+  if (!paused && gameState === 'sunk') { return; }
+  // For summary, let the click handler process actions to avoid double-trigger
   if (!paused && gameState === 'summary') { return; }
   if (paused || gameState !== 'play') return; // disable while paused or not in play state
   if (ball.moving) return;
@@ -4781,6 +5218,7 @@ canvas.addEventListener('mousemove', (e) => {
         bridges,
         posts,
         polyWalls,
+        oneWayWalls,
         userProfile,
         // expose heuristic coefficients for editor
         baselineShotPx: gameSettingsState.baselineShotPx,
@@ -4802,6 +5240,7 @@ canvas.addEventListener('mousemove', (e) => {
         if (state.bridges) bridges = state.bridges;
         if (state.posts) posts = state.posts;
         if (state.polyWalls) polyWalls = state.polyWalls;
+        if (state.oneWayWalls) oneWayWalls = state.oneWayWalls;
         if (state.ball) { ball.x = state.ball.x; ball.y = state.ball.y; ball.vx = state.ball.vx; ball.vy = state.ball.vy; ball.moving = state.ball.moving; }
         if (state.hole) { hole.x = state.hole.x; hole.y = state.hole.y; if (state.hole.r !== undefined) (hole as any).r = state.hole.r; }
       },
@@ -4871,9 +5310,13 @@ canvas.addEventListener('mousemove', (e) => {
     return;
   }
   if (gameState === 'summary') {
-    const back = getCourseBackRect();
-    hoverSummaryBack = p.x >= back.x && p.x <= back.x + back.w && p.y >= back.y && p.y <= back.y + back.h;
-    canvas.style.cursor = hoverSummaryBack ? 'pointer' : 'default';
+    let hoverIndex = -1;
+    for (let i = 0; i < summaryHotspots.length; i++) {
+      const hs = summaryHotspots[i];
+      if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) { hoverIndex = i; break; }
+    }
+    if (hoverIndex >= 0) summaryFocusIndex = hoverIndex;
+    canvas.style.cursor = hoverIndex >= 0 ? 'pointer' : 'default';
     return;
   }
   if (gameState === 'options') {
@@ -5042,6 +5485,7 @@ canvas.addEventListener('mouseup', (e) => {
         bridges,
         posts,
         polyWalls,
+        oneWayWalls,
         userProfile,
         // expose heuristic coefficients for editor
         baselineShotPx: gameSettingsState.baselineShotPx,
@@ -5061,6 +5505,7 @@ canvas.addEventListener('mouseup', (e) => {
         if (state.bridges) bridges = state.bridges;
         if (state.posts) posts = state.posts;
         if (state.polyWalls) polyWalls = state.polyWalls;
+        if (state.oneWayWalls) oneWayWalls = state.oneWayWalls;
         if (state.ball) { ball.x = state.ball.x; ball.y = state.ball.y; ball.vx = state.ball.vx; ball.vy = state.ball.vy; ball.moving = state.ball.moving; }
         if (state.hole) { hole.x = state.hole.x; hole.y = state.hole.y; if (state.hole.r !== undefined) (hole as any).r = state.hole.r; }
       },
@@ -5101,7 +5546,7 @@ canvas.addEventListener('click', (e) => {
   if (paused) return;
   if (gameState === 'changelog') return; // clicks do nothing on the changelog surface
   const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-  if (now - lastAdvanceFromSunkMs < CLICK_SWALLOW_MS) {
+  if (gameState === 'sunk' && now - lastAdvanceFromSunkMs < CLICK_SWALLOW_MS) {
     // Swallow the click that follows a mousedown-driven advance
     return;
   }
@@ -5111,36 +5556,29 @@ canvas.addEventListener('click', (e) => {
     advanceAfterSunk();
   } else if (gameState === 'summary') {
     const p = worldFromEvent(e); // canvas coords
-    const back = getCourseBackRect();
-    // If clicking the Main Menu button, go to menu instead of restart
-    if (p.x >= back.x && p.x <= back.x + back.w && p.y >= back.y && p.y <= back.y + back.h) {
-      // Reset summary-specific state and return to main menu cleanly
-      paused = false;
-      isAiming = false;
-      ball.vx = 0; ball.vy = 0; ball.moving = false;
-      summaryTimer = null;
-      transitioning = false;
-      holeRecorded = true;
-      gameState = 'menu';
-      return;
+    const target = summaryHotspots.find(hs => p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h);
+    if (target) {
+      handleSummaryAction(target.action);
     }
-    // Otherwise restart course
-    paused = false;
-    isAiming = false;
-    summaryTimer = null;
-    transitioning = false;
-    courseScores = [];
-    courseTimes = [];
-    courseStartMs = null;
-    currentLevelIndex = 0;
-    gameState = 'play';
-    preloadLevelByIndex(1);
-    loadLevelByIndex(currentLevelIndex).catch(console.error);
   }
 });
 
 // Scroll wheel support (changelog, level management)
 canvas.addEventListener('wheel', (e) => {
+  if (gameState === 'summary' && summaryMode === 'course') {
+    e.preventDefault();
+    const layout = getSummaryLayout();
+    const { maxScroll } = getCourseSummaryScrollMetrics(layout.contentH);
+    if (maxScroll <= 0) {
+      summaryScrollOffset = 0;
+      return;
+    }
+    const direction = Math.sign(e.deltaY);
+    if (direction === 0) return;
+    const next = summaryScrollOffset + direction * SUMMARY_ROW_HEIGHT;
+    summaryScrollOffset = Math.max(0, Math.min(maxScroll, next));
+    return;
+  }
   if (gameState === 'changelog') {
     e.preventDefault();
     const delta = Math.sign(e.deltaY) * 40;
@@ -5573,11 +6011,29 @@ function update(dt: number) {
       if (hit) {
         collidedThisFrame = true;
         lastCollisionNx = hit.nx; lastCollisionNy = hit.ny;
-        // push out along normal
         ball.x += hit.nx * hit.depth;
         ball.y += hit.ny * hit.depth;
-        // reflect velocity on the normal axis
-        const vn = ball.vx * hit.nx + ball.vy * hit.ny; // component along normal
+        const vn = ball.vx * hit.nx + ball.vy * hit.ny;
+        ball.vx -= (1 + restitution) * vn * hit.nx;
+        ball.vy -= (1 + restitution) * vn * hit.ny;
+        const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        if (now - lastBounceSfxMs > 80 && Math.abs(vn) > 50) {
+          lastBounceSfxMs = now;
+          AudioSfx.playBounce(Math.min(1, Math.abs(vn) / 400));
+        }
+      }
+    }
+    for (const gate of oneWayWalls) {
+      const hit = circleRectResolve(ball.x, ball.y, ball.r, gate);
+      if (hit) {
+        if (!oneWayBlocksCollision(hit, gate)) {
+          continue;
+        }
+        collidedThisFrame = true;
+        lastCollisionNx = hit.nx; lastCollisionNy = hit.ny;
+        ball.x += hit.nx * hit.depth;
+        ball.y += hit.ny * hit.depth;
+        const vn = ball.vx * hit.nx + ball.vy * hit.ny;
         ball.vx -= (1 + restitution) * vn * hit.nx;
         ball.vy -= (1 + restitution) * vn * hit.ny;
         const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -5904,11 +6360,29 @@ function drawDebugPreview() {
       if (hit) {
         collided = true;
         lastCollisionNx = hit.nx; lastCollisionNy = hit.ny;
-        // push out along normal
         px += hit.nx * hit.depth;
         py += hit.ny * hit.depth;
-        // reflect velocity on the normal axis
-        const vn = vx * hit.nx + vy * hit.ny; // component along normal
+        const vn = vx * hit.nx + vy * hit.ny;
+        vx -= (1 + restitution) * vn * hit.nx;
+        vy -= (1 + restitution) * vn * hit.ny;
+        const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        if (now - lastBounceSfxMs > 80 && Math.abs(vn) > 50) {
+          lastBounceSfxMs = now;
+          AudioSfx.playBounce(Math.min(1, Math.abs(vn) / 400));
+        }
+      }
+    }
+    for (const gate of oneWayWalls) {
+      const hit = circleRectResolve(px, py, r, gate);
+      if (hit) {
+        if (!oneWayBlocksCollision(hit, gate)) {
+          continue;
+        }
+        collided = true;
+        lastCollisionNx = hit.nx; lastCollisionNy = hit.ny;
+        px += hit.nx * hit.depth;
+        py += hit.ny * hit.depth;
+        const vn = vx * hit.nx + vy * hit.ny;
         vx -= (1 + restitution) * vn * hit.nx;
         vy -= (1 + restitution) * vn * hit.ny;
         const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -6459,7 +6933,8 @@ function draw() {
         : (field === 'sand' ? gameSettingsState.sandMultiplier
         : (field === 'baseline' ? gameSettingsState.baselineShotPx
         : (field === 'turnPenalty' ? gameSettingsState.turnPenaltyPerTurn
-        : (field === 'hillBump' ? gameSettingsState.hillBump : gameSettingsState.bankWeight)))));
+        : (field === 'hillBump' ? gameSettingsState.hillBump
+        : (field === 'ballRadius' ? gameSettingsState.ballRadius : gameSettingsState.bankWeight))))));
       ctx.fillText(`${label}: ${valueFmt(val)}`, labelX, y);
       
       const rowY = y + 24;
@@ -6485,7 +6960,8 @@ function draw() {
         : (field === 'sand' ? gameSettingsState.sandMultiplier
         : (field === 'baseline' ? gameSettingsState.baselineShotPx
         : (field === 'turnPenalty' ? gameSettingsState.turnPenaltyPerTurn
-        : (field === 'hillBump' ? gameSettingsState.hillBump : gameSettingsState.bankWeight)))));
+        : (field === 'hillBump' ? gameSettingsState.hillBump
+        : (field === 'ballRadius' ? gameSettingsState.ballRadius : gameSettingsState.bankWeight))))));
       const t = Math.max(0, Math.min(1, (v - min) / (max - min)));
       const thumbX = sliderX + t * sliderW;
       ctx.fillStyle = 'rgba(100,150,200,0.9)';
@@ -6506,6 +6982,7 @@ function draw() {
     drawSetting('Hill Bump', 'hillBump', baseY + 140, 0.00, 1.00, 0.02, (v)=>v.toFixed(2));
     drawSetting('Bank Weight', 'bankWeight', baseY + 210, 0.00, 0.50, 0.01, (v)=>v.toFixed(2));
     drawSetting('Sand Multiplier (×K)', 'sand', baseY + 280, 1.0, 10.0, 0.2, v => v.toFixed(2));
+    drawSetting('Ball Radius (px)', 'ballRadius', baseY + 350, BALL_RADIUS_MIN, BALL_RADIUS_MAX, 1, v => `${Math.round(v)}`);
     
     // Buttons
     const btnW = 120, btnH = 32;
@@ -7630,7 +8107,7 @@ function draw() {
   // polygon water — two-pass: stroke all, then fill all (prevents shared-edge seams)
   if (watersPoly.length > 0) {
     // Stroke pass
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 2;
     ctx.strokeStyle = COLORS.waterStroke;
     for (const wp of watersPoly) {
       const pts = wp.points; if (!pts || pts.length < 6) continue;
@@ -7749,7 +8226,7 @@ function draw() {
   // polygon sand — two-pass: stroke all, then fill all
   if (sandsPoly.length > 0) {
     // Stroke pass
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 2;
     ctx.strokeStyle = COLORS.sandStroke;
     for (const sp of sandsPoly) {
       const pts = sp.points; if (!pts || pts.length < 6) continue;
@@ -7767,6 +8244,58 @@ function draw() {
       ctx.closePath();
       ctx.fill();
     }
+    // Optional subtle inner shadow on large sand polygons (matches rect styling)
+    {
+      const areaThreshold = 6000;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+      ctx.lineWidth = 2.4;
+      ctx.lineJoin = 'round';
+      for (const sp of sandsPoly) {
+        const pts = sp.points; if (!pts || pts.length < 6) continue;
+        let twiceArea = 0;
+        let cx = 0, cy = 0;
+        for (let i = 0, j = pts.length - 2; i < pts.length; i += 2) {
+          const xi = pts[i];
+          const yi = pts[i + 1];
+          const xj = pts[j];
+          const yj = pts[j + 1];
+          const cross = xi * yj - xj * yi;
+          twiceArea += cross;
+          cx += (xi + xj) * cross;
+          cy += (yi + yj) * cross;
+          j = i;
+        }
+        const area = twiceArea / 2;
+        if (Math.abs(area) < areaThreshold) continue;
+        const centroidScale = area !== 0 ? (1 / (3 * twiceArea)) : 0;
+        const centerX = area !== 0 ? cx * centroidScale : pts[0];
+        const centerY = area !== 0 ? cy * centroidScale : pts[1];
+        const inset = 2.5;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pts[0], pts[1]);
+        for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+        ctx.closePath();
+        ctx.clip();
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i += 2) {
+          const px = pts[i];
+          const py = pts[i + 1];
+          const dx = px - centerX;
+          const dy = py - centerY;
+          const len = Math.hypot(dx, dy) || 1;
+          const ix = px - (dx / len) * inset;
+          const iy = py - (dy / len) * inset;
+          if (i === 0) ctx.moveTo(ix, iy);
+          else ctx.lineTo(ix, iy);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
   }
   // (bridges and hills are drawn later, after walls)
 
@@ -7777,26 +8306,28 @@ function draw() {
   ctx.clip();
   for (const d of decorations) {
     if (d.kind === 'flowers') {
-      const step = 16;
-      for (let y = d.y; y < d.y + d.h; y += step) {
-        for (let x = d.x; x < d.x + d.w; x += step) {
-          // simple flower: 4 petals + center
-          ctx.save();
-          ctx.translate(x + 8, y + 8);
-          ctx.fillStyle = '#ffffff';
-          for (let i = 0; i < 4; i++) {
-            const ang = (i * Math.PI) / 2;
-            ctx.beginPath();
-            ctx.arc(Math.cos(ang) * 5, Math.sin(ang) * 5, 3, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.fillStyle = '#d11e2a';
-          ctx.beginPath();
-          ctx.arc(0, 0, 2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
+      const cx = d.x + d.w / 2;
+      const cy = d.y + d.h / 2;
+      const size = Math.max(12, Math.min(d.w, d.h));
+      const petalRadius = size * 0.35;
+      const centerRadius = size * 0.18;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < 4; i++) {
+        const ang = (i * Math.PI) / 2;
+        const px = Math.cos(ang) * petalRadius;
+        const py = Math.sin(ang) * petalRadius;
+        ctx.beginPath();
+        ctx.ellipse(px, py, petalRadius * 0.85, petalRadius * 0.55, ang, 0, Math.PI * 2);
+        ctx.fill();
       }
+      ctx.fillStyle = '#d11e2a';
+      ctx.beginPath();
+      ctx.arc(0, 0, centerRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
   }
   // Remove clip so subsequent layers (walls, HUD) are not clipped out
@@ -7804,26 +8335,11 @@ function draw() {
 
   // walls (beveled look: face + highlight)
   for (const w of walls) {
-    // subtle shadow bottom-right for depth (slightly inset so rim stroke stays crisp)
-    ctx.fillStyle = 'rgba(0,0,0,0.24)';
-    ctx.fillRect(w.x + 2, w.y + 2, Math.max(0, w.w - 3), Math.max(0, w.h - 3));
-    // face
-    ctx.fillStyle = COLORS.wallFill;
-    ctx.fillRect(w.x, w.y, w.w, w.h);
-    // rim stroke with bevel joins for crisp chamfers (source-over)
-    ctx.lineWidth = 2;
-    ctx.lineJoin = 'bevel';
-    ctx.miterLimit = 2.5;
-    ctx.strokeStyle = COLORS.wallStroke;
-    ctx.strokeRect(w.x + 1, w.y + 1, w.w - 2, w.h - 2);
-    // top/left highlight
-    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-    ctx.beginPath();
-    ctx.moveTo(w.x + 1, w.y + 1);
-    ctx.lineTo(w.x + w.w - 1, w.y + 1);
-    ctx.moveTo(w.x + 1, w.y + 1);
-    ctx.lineTo(w.x + 1, w.y + w.h - 1);
-    ctx.stroke();
+    drawWallRectBase(ctx, w);
+  }
+  for (const gate of oneWayWalls) {
+    drawWallRectBase(ctx, gate);
+    drawOneWayArrow(ctx, gate);
   }
 
   // polygon walls (render beveled stroke + shadow)
@@ -7962,6 +8478,7 @@ function draw() {
       ac.globalCompositeOperation = 'destination-out';
       ac.fillStyle = '#000';
       for (const w of walls) { ac.fillRect(w.x, w.y, w.w, w.h); }
+      for (const gate of oneWayWalls) { ac.fillRect(gate.x, gate.y, gate.w, gate.h); }
       // Poly walls
       for (const poly of polyWalls) {
         const pts = poly.points; if (!pts || pts.length < 6) continue;
@@ -8205,71 +8722,8 @@ function draw() {
     }
   }
   // Course summary overlay (only on final hole and after recording)
-  if (gameState === 'summary' && currentLevelIndex >= levelPaths.length - 1 && holeRecorded) {
-    ctx.fillStyle = 'rgba(0,0,0,0.65)';
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.font = '26px system-ui, sans-serif';
-    ctx.fillText('Course Summary', WIDTH/2, 40);
-    const total = courseScores.reduce((a, b) => a + (b ?? 0), 0);
-    const parTotal = coursePars.reduce((a, b) => a + (b ?? 0), 0);
-    const totalDelta = total - parTotal;
-    ctx.font = '16px system-ui, sans-serif';
-    let y = 80;
-    for (let i = 0; i < levelPaths.length; i++) {
-      const s = courseScores[i] ?? 0;
-      const p = coursePars[i] ?? 0;
-      const d = s - p;
-      const deltaText = d === 0 ? 'E' : (d > 0 ? `+${d}` : `${d}`);
-      const line = `Hole ${i+1}: ${s} (Par ${p}, ${deltaText})`;
-      const color = d === 0 ? '#ffffff' : (d > 0 ? '#ff9a9a' : '#9aff9a');
-      ctx.fillStyle = color;
-      ctx.fillText(line, WIDTH/2, y);
-      ctx.fillStyle = '#ffffff';
-      y += 22;
-    }
-    y += 10;
-    ctx.font = '18px system-ui, sans-serif';
-    const totalDeltaText = totalDelta === 0 ? 'E' : (totalDelta > 0 ? `+${totalDelta}` : `${totalDelta}`);
-    const totalColor = totalDelta === 0 ? '#ffffff' : (totalDelta > 0 ? '#ff9a9a' : '#9aff9a');
-    ctx.fillStyle = totalColor;
-    ctx.fillText(`Total: ${total} (Par ${parTotal}, ${totalDeltaText})`, WIDTH/2, y);
-    ctx.fillStyle = '#ffffff';
-    y += 28;
-    ctx.font = '14px system-ui, sans-serif';
-    ctx.fillText('Click or Press Enter to Restart Game', WIDTH/2, y);
-    // Back to Main Menu button (bottom center)
-    const back = getCourseBackRect();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = hoverSummaryBack ? '#ffffff' : '#cfd2cf';
-    ctx.fillStyle = hoverSummaryBack ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.15)';
-    ctx.fillRect(back.x, back.y, back.w, back.h);
-    ctx.strokeRect(back.x, back.y, back.w, back.h);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '16px system-ui, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('Main Menu', back.x + back.w/2, back.y + back.h/2 + 0.5);
-    // restore defaults
-    ctx.textAlign = 'start';
-    ctx.textBaseline = 'top';
-
-    if (activeCourseId) {
-      const panelWidth = Math.min(360, WIDTH * 0.5);
-      const panelX = Math.round(WIDTH / 2 - panelWidth / 2);
-      const panelY = Math.round(back.y - 120);
-      drawLeaderboardPanel(ctx, {
-        x: panelX,
-        y: panelY,
-        width: panelWidth,
-        title: 'Course Leaderboard',
-        rows: courseLeaderboardCourseId === activeCourseId ? courseLeaderboardRows : [],
-        loading: courseLeaderboardCourseId === activeCourseId ? courseLeaderboardLoading : false,
-        emptyMessage: 'No entries yet',
-        maxRows: 5
-      });
-    }
+  if (gameState === 'summary' && holeRecorded) {
+    renderSummaryScreen(ctx);
   }
   
   // Pause overlay (render last so it sits on top)
@@ -10114,6 +10568,7 @@ async function loadLevel(path: string) {
     levelLeaderboardRequestToken = null;
   }
   walls = lvl.walls ?? [];
+  oneWayWalls = lvl.oneWayWalls ?? [];
   sands = lvl.sand ?? [];
   sandsPoly = (lvl as any).sandsPoly || (lvl.sandPoly ?? []);
   waters = lvl.water ?? [];
@@ -10169,6 +10624,14 @@ async function loadLevel(path: string) {
         fixed = true;
       }
     }
+    for (const gate of oneWayWalls) {
+      const hit = circleRectResolve(ball.x, ball.y, ball.r, gate);
+      if (hit && oneWayBlocksCollision(hit, gate)) {
+        ball.x += hit.nx * (hit.depth + 0.5);
+        ball.y += hit.ny * (hit.depth + 0.5);
+        fixed = true;
+      }
+    }
     if (!fixed) break;
   }
 }
@@ -10187,7 +10650,22 @@ function snapDecorationsToTable(): void {
     const cy = d.y + d.h / 2;
     const insideX = cx >= fairX && cx <= fairX + fairW;
     const insideY = cy >= fairY && cy <= fairY + fairH;
-    const overlaps = insideX && insideY;
+    const centerInside = insideX && insideY;
+
+    const overlapsFairway = !(d.x + d.w <= fairX || d.x >= fairX + fairW || d.y + d.h <= fairY || d.y >= fairY + fairH);
+
+    // If decoration is fully inside the fairway we leave it alone.
+    if (centerInside) continue;
+
+    // Only snap if the decoration overlaps the fairway bounds or is very close to the edge.
+    if (!overlapsFairway && Math.min(
+      Math.abs(cx - fairX),
+      Math.abs(fairX + fairW - cx),
+      Math.abs(cy - fairY),
+      Math.abs(fairY + fairH - cy)
+    ) > near) {
+      continue;
+    }
 
     // Distance from center to each fairway edge
     const distLeft = Math.abs(cx - fairX);
@@ -10195,9 +10673,6 @@ function snapDecorationsToTable(): void {
     const distTop = Math.abs(cy - fairY);
     const distBottom = Math.abs(fairY + fairH - cy);
     const minDist = Math.min(distLeft, distRight, distTop, distBottom);
-
-    // Only snap if overlapping the fairway or very near an edge
-    if (!overlaps && minDist > near) continue;
 
     if (minDist === distLeft) {
       d.x = fairX - d.w - snapGap;
@@ -10431,15 +10906,29 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (gameState === 'sunk') {
-    if (e.code === 'Space' || e.code === 'Enter') {
-      if (currentLevelIndex + 1 < levelPaths.length) {
-        currentLevelIndex++;
-        gameState = 'play';
-        loadLevelByIndex(currentLevelIndex);
-        preloadLevelByIndex(currentLevelIndex + 1);
+    // Space: Replay current hole (single-level or course)
+    if (e.code === 'Space') {
+      e.preventDefault();
+      // Clear any pending summary timer and stay off the banner
+      if (summaryTimer !== null) { clearTimeout(summaryTimer); summaryTimer = null; }
+      gameState = 'play';
+      if (singleLevelMode) {
+        if (currentLevelPath) {
+          loadLevel(currentLevelPath).catch(console.error);
+        } else {
+          loadLevelByIndex(currentLevelIndex).catch(console.error);
+        }
       } else {
-        gameState = 'summary';
+        loadLevelByIndex(currentLevelIndex).catch(console.error);
+        preloadLevelByIndex(currentLevelIndex + 1);
       }
+      return;
+    }
+    // Enter or N: advance (Next hole or open Summary on last hole)
+    if (e.code === 'Enter' || e.code === 'KeyN') {
+      if (summaryTimer !== null) { clearTimeout(summaryTimer); summaryTimer = null; }
+      advanceAfterSunk();
+      return;
     }
     if (e.code === 'Escape') {
       paused = !paused;
@@ -10463,16 +10952,19 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (gameState === 'summary') {
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-      courseScores = [];
-    courseTimes = [];
-    courseStartMs = null;
-      currentLevelIndex = 0;
-      gameState = 'play';
-      loadLevelByIndex(currentLevelIndex).catch(console.error);
-    }
-    if (e.code === 'Escape' || e.code === 'KeyM') {
-      gameState = 'menu';
+    if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') {
+      const btn = summaryHotspots[summaryFocusIndex];
+      if (btn) handleSummaryAction(btn.action);
+    } else if (e.code === 'ArrowRight' || (e.code === 'Tab' && !e.shiftKey)) {
+      if (summaryHotspots.length > 0) {
+        summaryFocusIndex = (summaryFocusIndex + 1) % summaryHotspots.length;
+      }
+    } else if (e.code === 'ArrowLeft' || (e.code === 'Tab' && e.shiftKey)) {
+      if (summaryHotspots.length > 0) {
+        summaryFocusIndex = (summaryFocusIndex - 1 + summaryHotspots.length) % summaryHotspots.length;
+      }
+    } else if (e.code === 'Escape' || e.code === 'KeyM') {
+      goToMainMenuFromSummary();
     }
     return;
   }

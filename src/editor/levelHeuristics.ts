@@ -353,14 +353,13 @@ export function aStar(
   cols: number,
   rows: number,
   start: { c: number; r: number },
-  goal: { c: number; r: number }
+  goal: { c: number; r: number },
+  opts?: AStarOptions
 ): { found: boolean; path: Array<{ c: number; r: number }>; lengthCost: number } {
-  const key = (c: number, r: number) => `${c},${r}`;
-  const open: Array<{ c: number; r: number; g: number; f: number }>[] = [] as any;
-  const startNode = { c: start.c, r: start.r, g: 0, f: 0 };
-  open.push([startNode]);
   const came: Record<string, string | undefined> = {};
-  const gScore: Record<string, number> = { [key(start.c, start.r)]: 0 };
+  const gScore: Record<string, number> = { [nodeKey(start.c, start.r)]: 0 };
+  const bannedNodes = opts?.bannedNodes;
+  const bannedEdges = opts?.bannedEdges;
 
   const dirs = [
     { dc: 1, dr: 0, w: 1 }, { dc: -1, dr: 0, w: 1 }, { dc: 0, dr: 1, w: 1 }, { dc: 0, dr: -1, w: 1 },
@@ -381,7 +380,11 @@ export function aStar(
     let bestIdx = 0;
     for (let i = 1; i < openSet.length; i++) if (openSet[i].f < openSet[bestIdx].f) bestIdx = i;
     const current = openSet.splice(bestIdx, 1)[0];
-    const ck = key(current.c, current.r);
+    const ck = nodeKey(current.c, current.r);
+
+    if (bannedNodes && bannedNodes.has(ck)) {
+      continue;
+    }
 
     if (current.c === goal.c && current.r === goal.r) {
       // reconstruct
@@ -416,7 +419,7 @@ export function aStar(
         if (n1?.blocked || n2?.blocked) continue;
       }
 
-      const neighborK = key(nc, nr);
+      const neighborK = nodeKey(nc, nr);
       // Base cost (accounts for sand/hill base cost) using avg cell cost
       let moveCost = d.w * ((grid[nr][nc].cost + grid[current.r][current.c].cost) * 0.5);
       // Directional hill penalty/reward: penalize moving uphill, slight reward for downhill
@@ -465,6 +468,11 @@ export function estimatePar(
     frictionK?: number;               // global ball friction K (from gameplay), higher = more friction
     referenceFrictionK?: number;      // reference K that baselineShotPx was tuned for (default 1.2)
     sandFrictionMultiplier?: number;  // gameplay sand multiplier (default 6.0)
+    // Downhill / auto-assist tuning
+    downhillBonusFactor?: number;
+    autoAssistMomentumThreshold?: number;
+    autoAssistBonus?: number;
+    autoAssistSegmentThreshold?: number;
   }
 ): {
   reachable: boolean;
@@ -583,13 +591,65 @@ export type CandidatePath = {
   par: number;
   cellKeys: string[];
   cellSet: Set<string>;
+  downhillMomentum: number;
+  uphillResistance: number;
+  autoAssistSegments: number;
 };
+
+type AStarOptions = {
+  bannedNodes?: Set<string>;
+  bannedEdges?: Set<string>;
+};
+
+const nodeKey = (c: number, r: number) => `${c},${r}`;
+const edgeKey = (from: { c: number; r: number }, to: { c: number; r: number }) => `${from.c},${from.r}->${to.c},${to.r}`;
 
 function pathSignature(path: Array<{ c: number; r: number }>): string {
   if (!path || path.length === 0) return '';
   let s = '';
   for (let i = 0; i < path.length; i++) { const p = path[i]; s += p.c + ',' + p.r + (i + 1 < path.length ? ';' : ''); }
   return s;
+}
+
+function analyzePathTraversal(
+  path: Array<{ c: number; r: number }>,
+  grid: GridCell[][]
+): { lengthCost: number; downhillMomentum: number; uphillResistance: number; autoAssistSegments: number } {
+  let lengthCost = 0;
+  let downhillMomentum = 0;
+  let uphillResistance = 0;
+  let autoAssistSegments = 0;
+  if (!path || path.length < 2) {
+    return { lengthCost, downhillMomentum, uphillResistance, autoAssistSegments };
+  }
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    const dc = b.c - a.c;
+    const dr = b.r - a.r;
+    const diag = (dc !== 0) && (dr !== 0);
+    const step = diag ? Math.SQRT2 : 1;
+    const gc = grid[b.r][b.c].cost;
+    lengthCost += step * gc;
+
+    const h1 = grid[a.r][a.c];
+    const h2 = grid[b.r][b.c];
+    const hx = ((h1.hillVX ?? 0) + (h2.hillVX ?? 0)) * 0.5;
+    const hy = ((h1.hillVY ?? 0) + (h2.hillVY ?? 0)) * 0.5;
+    const hStr = ((h1.hillStrength ?? 0) + (h2.hillStrength ?? 0)) * 0.5;
+    if (hStr > 0 && (hx !== 0 || hy !== 0)) {
+      const sx = dc / step;
+      const sy = dr / step;
+      const dot = hx * sx + hy * sy;
+      if (dot > 0.05) {
+        const boost = dot * hStr * step;
+        downhillMomentum += boost;
+        if (boost >= 0.6) autoAssistSegments++;
+      } else if (dot < -0.05) {
+        uphillResistance += (-dot) * hStr * step;
+      }
+    }
+  }
+  return { lengthCost, downhillMomentum, uphillResistance, autoAssistSegments };
 }
 
 function pathOverlapFraction(a: CandidatePath, b: CandidatePath): number {
@@ -614,15 +674,8 @@ function computeCandidateForPath(
   const worldPoints = path.map(p => toWorld(p.c, p.r));
   const cellKeys = path.map(p => `${p.c},${p.r}`);
   const cellSet = new Set<string>(cellKeys);
-  // length cost in pixel units
-  let lengthCost = 0;
-  for (let i = 1; i < path.length; i++) {
-    const a = path[i - 1], b = path[i];
-    const diag = (a.c !== b.c) && (a.r !== b.r);
-    const step = diag ? Math.SQRT2 : 1;
-    const gc = grid[b.r][b.c].cost;
-    lengthCost += step * gc;
-  }
+  // length cost in pixel units + hill momentum metrics
+  const { lengthCost, downhillMomentum, uphillResistance, autoAssistSegments } = analyzePathTraversal(path, grid);
   const lengthPx = lengthCost * cellSize;
   // turns
   let turns = 0;
@@ -672,10 +725,39 @@ function computeCandidateForPath(
     const coverage = Math.min(1, hillCells / Math.max(1, Math.floor(path.length * 0.5)));
     strokes += hillBump * (0.5 + 0.5 * coverage);
   }
+
+  const downhillBonusFactor = opts?.downhillBonusFactor ?? 0.18;
+  const autoAssistThreshold = opts?.autoAssistMomentumThreshold ?? 1.35;
+  const autoAssistBonus = opts?.autoAssistBonus ?? 0.45;
+  const autoAssistSegmentThreshold = opts?.autoAssistSegmentThreshold ?? 3;
+
+  if (downhillMomentum > 0) {
+    const downhillBonus = Math.min(1.6, downhillMomentum * downhillBonusFactor);
+    strokes = Math.max(0.35, strokes - downhillBonus);
+  }
+  const netMomentum = downhillMomentum - uphillResistance;
+  if (downhillMomentum > 0 && (autoAssistSegments >= autoAssistSegmentThreshold || netMomentum > autoAssistThreshold)) {
+    strokes = Math.max(0.35, strokes - autoAssistBonus);
+  }
+
   let par = Math.round(strokes + 1);
   par = Math.max(2, Math.min(7, par));
-
-  return { path, worldPoints, lengthPx, turns, blockedAvg, sandCells, hillCells, strokes, par, cellKeys, cellSet };
+  return {
+    path,
+    worldPoints,
+    lengthPx,
+    turns,
+    blockedAvg,
+    sandCells,
+    hillCells,
+    strokes,
+    par,
+    cellKeys,
+    cellSet,
+    downhillMomentum,
+    uphillResistance,
+    autoAssistSegments
+  };
 }
 
 /**
@@ -701,9 +783,9 @@ export function suggestParK(
     return { candidates: [], bestIndex: 0, par: single.suggestedPar };
   }
 
-  const MAX_POOL = Math.max(K * 6, K + 2);
+  const MAX_POOL = Math.max(K * 6, K + 4);
   const MAX_DEPTH = 2;
-  const SIMILARITY_THRESHOLD = 0.72;
+  const SIMILARITY_THRESHOLD = 0.6;
   const SIGNATURES = new Set<string>();
   const candidates: CandidatePath[] = [];
 
@@ -716,7 +798,13 @@ export function suggestParK(
       const existing = candidates[i];
       const overlap = pathOverlapFraction(candidate, existing);
       if (overlap >= SIMILARITY_THRESHOLD) {
-        // Keep the lower-stroke option when paths are nearly identical
+        // If hill behavior differs materially, keep both variants
+        const momentumGap = Math.abs(candidate.downhillMomentum - existing.downhillMomentum);
+        const autoGap = Math.abs(candidate.autoAssistSegments - existing.autoAssistSegments);
+        if (momentumGap >= 0.6 || autoGap >= 2) {
+          continue;
+        }
+        // Otherwise, keep the lower-stroke option when nearly identical
         if (candidate.strokes + 0.05 < existing.strokes) {
           candidates[i] = candidate;
           return candidate;
@@ -732,13 +820,59 @@ export function suggestParK(
   const queue: Array<{ path: Array<{ c: number; r: number }>; depth: number }> = [];
   if (baseCandidate) queue.push({ path: base.path.slice(), depth: 0 });
 
+  const collectStartNeighbors = (): Array<{ c: number; r: number }> => {
+    const dirs = [
+      { dc: 1, dr: 0 }, { dc: -1, dr: 0 }, { dc: 0, dr: 1 }, { dc: 0, dr: -1 },
+      { dc: 1, dr: 1 }, { dc: 1, dr: -1 }, { dc: -1, dr: 1 }, { dc: -1, dr: -1 }
+    ];
+    const neighbors: Array<{ c: number; r: number }> = [];
+    for (const d of dirs) {
+      const nc = start.c + d.dc;
+      const nr = start.r + d.dr;
+      if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+      if (grid[nr][nc].blocked) continue;
+      if (d.dc !== 0 && d.dr !== 0) {
+        const corner1C = start.c + d.dc;
+        const corner1R = start.r;
+        const corner2C = start.c;
+        const corner2R = start.r + d.dr;
+        if (grid[corner1R]?.[corner1C]?.blocked || grid[corner2R]?.[corner2C]?.blocked) continue;
+      }
+      neighbors.push({ c: nc, r: nr });
+    }
+    return neighbors;
+  };
+
+  const seedPathsFromStart = () => {
+    const neighbors = collectStartNeighbors();
+    for (const nb of neighbors) {
+      const forced = aStar(grid, cols, rows, nb, goal);
+      if (!forced.found) continue;
+      const seededPath = [{ c: start.c, r: start.r }, ...forced.path];
+      considerCandidate(seededPath);
+      if (candidates.length >= MAX_POOL) break;
+    }
+  };
+
+  seedPathsFromStart();
+
   let queueIndex = 0;
   while (queueIndex < queue.length && candidates.length < MAX_POOL) {
     const { path, depth } = queue[queueIndex++];
     if (path.length < 4) continue;
-    const sampleStep = Math.max(2, Math.round(path.length / Math.max(3, K * 2)));
+    const sampleStep = Math.max(2, Math.round(path.length / Math.max(4, K * 3)));
 
-    for (let i = sampleStep; i < path.length - sampleStep && candidates.length < MAX_POOL; i += sampleStep) {
+    const gatherSampleIndices = (): number[] => {
+      const indices: number[] = [];
+      const firstIdx = Math.max(2, Math.floor(sampleStep / 2));
+      for (let i = firstIdx; i < path.length - 1; i += sampleStep) {
+        indices.push(i);
+      }
+      return indices;
+    };
+    const sampleIndices = gatherSampleIndices();
+
+    for (const i of sampleIndices) {
       const banned = path[i];
       const alt = aStarWithBanned(grid, cols, rows, start, goal, new Set([banned.c + ',' + banned.r]));
       if (!alt.found) continue;
@@ -751,10 +885,10 @@ export function suggestParK(
     if (candidates.length >= MAX_POOL) break;
 
     if (path.length >= 6) {
-      for (let i = sampleStep; i < path.length - sampleStep && candidates.length < MAX_POOL; i += sampleStep) {
+      for (const i of sampleIndices) {
         const bannedSet = new Set<string>();
         const first = path[i];
-        const second = path[Math.min(path.length - 2, i + Math.max(1, Math.floor(sampleStep / 2)))];
+        const second = path[Math.min(path.length - 2, i + Math.max(1, Math.floor(sampleStep / 2)) )];
         bannedSet.add(first.c + ',' + first.r);
         bannedSet.add(second.c + ',' + second.r);
         const altPair = aStarWithBanned(grid, cols, rows, start, goal, bannedSet);
@@ -766,7 +900,6 @@ export function suggestParK(
       }
     }
   }
-
   candidates.sort((a, b) => a.strokes - b.strokes || a.lengthPx - b.lengthPx);
   const finalCandidates = candidates.slice(0, K);
   const bestIndex = finalCandidates.length > 0 ? 0 : -1;
@@ -783,24 +916,16 @@ function aStarWithBanned(
   goal: { c: number; r: number },
   banned: Set<string>
 ): { found: boolean; path: Array<{ c: number; r: number }>; lengthCost: number } {
-  // Shallow wrapper that treats banned cells as blocked
-  const key = (c: number, r: number) => `${c},${r}`;
-  const originalBlocked: boolean[] = [];
-  banned.forEach(k => {
-    const [c, r] = k.split(',').map(Number);
-    if (r >= 0 && r < rows && c >= 0 && c < cols) {
-      originalBlocked.push(grid[r][c].blocked ? 1 : 0 as any);
-      grid[r][c].blocked = true;
-    }
-  });
-  const res = aStar(grid, cols, rows, start, goal);
-  // restore
-  let idx = 0;
-  banned.forEach(k => {
-    const [c, r] = k.split(',').map(Number);
-    if (r >= 0 && r < rows && c >= 0 && c < cols) {
-      grid[r][c].blocked = !!originalBlocked[idx++];
-    }
-  });
-  return res;
+  return aStar(grid, cols, rows, start, goal, { bannedNodes: banned });
+}
+
+function aStarWithBannedEdges(
+  grid: GridCell[][],
+  cols: number,
+  rows: number,
+  start: { c: number; r: number },
+  goal: { c: number; r: number },
+  bannedEdges: Set<string>
+): { found: boolean; path: Array<{ c: number; r: number }>; lengthCost: number } {
+  return aStar(grid, cols, rows, start, goal, { bannedEdges });
 }

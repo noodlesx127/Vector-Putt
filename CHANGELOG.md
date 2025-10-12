@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- Level Editor • One-way Walls: added a dedicated `oneWayWall` tool with runtime-parity rendering, drag placement, selection/transform support, clipboard + undo/redo integration, and directional arrow glyphs in the editor preview. Context menu action "Adjust Gate Direction…" and keyboard shortcuts (`R` / `Shift+R`) cycle orientation while syncing editor state and level serialization. (`src/editor/levelEditor.ts`)
 - Level Editor • Overlay Screenshot (Phase 2): Interactive transform handles and additional view actions.
   - Handles: resize from all corners and edges with axis constraints; rotate from top‑mid handle with Shift=15° snap; move by dragging inside when selected.
   - View menu items: Fit to Canvas, Preserve Aspect toggle, Flip Horizontal/Vertical, Through‑click (Above), Calibrate Scale…
@@ -39,7 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Level Editor • Selection & Polygon Editing:
     - Polygons — Vertex insert/remove actions: Alt+Click removes a vertex (min 3); Double‑click near an edge inserts a vertex at the closest point and begins dragging.
 
+### Fixed
+
+- Level Editor • One-way Walls: fixed critical bug where one-way walls were not being loaded into the global state when applying a level, preventing them from being rendered or selected. Also fixed drag-move to properly handle one-way wall type. (`src/editor/levelEditor.ts`)
+
 ### Changed
+
+- Play Area Visual Refresh: Sand polygons now render with the same inset inner shadow used for large sand rectangles, ensuring consistent recessed styling across both runtime and editor previews. (`src/main.ts`, `src/editor/levelEditor.ts`)
+
+- Added scrolling to the Course Summary hole list so long courses remain readable at standard panel size.
 - Selection — Marquee default is now Contain; hold Alt to switch to Intersect during drag/finalize. (`src/editor/levelEditor.ts`)
 - Level Editor • Suggest Par heuristics: improved accuracy by incorporating directional hill effects and bridge pass‑through.
   - Grid now encodes a hill vector field (direction + strength) so A* penalizes uphill segments and slightly eases downhill ones.
@@ -53,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Play • HUD: Standardized the main play HUD to a dark top strip with a bottom border and white text per `UI_Design.md`. (`src/main.ts`)
 - Play • Pause/Esc Menu: Redesigned to a centered 800×600 panel with dim backdrop, `#cfd2cf` border, and standardized button styles/positions (Options, Replay, Back to Main Menu, Close). (`src/main.ts`)
 - UI • Consistency refresh: Standardized panel borders to `#cfd2cf` with `1.5px` stroke and backdrop `rgba(0,0,0,0.85)` across Course Select, User Made Levels, and admin overlays (Edit Course/Course Creator). Unified scrollbar track borders, row borders, preview/thumbnail frames, and Annotate Screenshot overlay tool palette/canvas borders to `#cfd2cf` while preserving semantic highlight colors. (`src/main.ts`)
+- Level Editor • Menus: Added dedicated `Overlay Settings` menu (between `Editor Tools` and `Help`) that centralizes overlay screenshot actions previously split between View/Tools. Labels refreshed for clarity (e.g., "Show / Hide Overlay", "Opacity ±", "Through-click"). (`src/editor/levelEditor.ts`)
 
 ### Removed
 - Level Editor • Overlay Screenshot: Removed dedicated transform modes and their View menu items:
@@ -65,6 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Level Editor • Posts movement parity: fixed an issue where posts could not be moved like tees/cups via drag or arrow keys. Drag‑move commit now clamps/snaps the post center like tee/cup, and arrow key nudges no longer apply radius edge‑aligned snapping that cancelled small steps. Movement respects the View → "Object: Snap to Grid" toggle. (`src/editor/levelEditor.ts`)
  - Level Editor • Measure Tool menu interactions: starting a measurement is now suppressed when clicking on menu hotspots, so selecting a menu or menu item no longer places measurement points. (`src/editor/levelEditor.ts`)
  - Level Editor • Posts size quick edit: double‑clicking a Post with the Select tool opens the radius picker to change its size on the fly. New radius re‑snaps to grid edges when Object Snap is enabled. (`src/editor/levelEditor.ts`)
+ - Level Editor • One‑way Wall direction picker: fixed a regression where the picker appeared but clicks on the arrows did nothing. Added explicit hit‑testing in `handleMouseDown()` for the four arrow targets, apply orientation on click and close; clicking outside also closes. `Esc` closes the picker, and `R` / `Shift+R` cycles orientation and applies when the picker is open. (`src/editor/levelEditor.ts`)
 
 ## v0.3.29 — 2025-09-20
 
@@ -80,7 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
  - Level Editor • Ruler‑Drag Guides: drag from rulers to create persistent guide lines; snapping includes these; double‑click a ruler band clears guides for that axis. (`src/editor/levelEditor.ts`)
 - Level Editor • Tools: Duplicate action in Tools menu with dynamic enable/disable and label, plus keyboard shortcut `Ctrl+D`. Duplicates selected objects and pastes at cursor position with grid snapping and fairway clamping. (`src/editor/levelEditor.ts`)
 - Level Editor • Polygons: Vertex editing in Select Tool. Selected `wallsPoly`/`waterPoly`/`sandPoly` display vertex handles; dragging a vertex snaps to grid and clamps to fairway bounds. (`src/editor/levelEditor.ts`)
-- Level Editor • Diagonal Geometry: 45°-constrained polygon drawing tools `Walls45`, `Water45`, `Sand45`. Segments snap to 0/45/90°; Enter closes, Esc cancels; Ctrl temporarily disables constraint (free angle). Normal poly tools accept Shift to temporarily constrain to 45°. Persist to existing `wallsPoly`/`waterPoly`/`sandPoly` arrays. (`src/editor/levelEditor.ts`)
+- Level Editor • Polygon drafting: Removed dedicated `Walls45` / `Water45` / `Sand45` tools in favor of using Shift with the existing `wallsPoly` / `waterPoly` / `sandPoly` tools for 45° snapping. (`src/editor/levelEditor.ts`)
  - Level Editor • Tools: Chamfer/Bevel conversion for rectangles (Walls/Water/Sand). One-click converts selected rect-like objects into beveled octagonal polygons, respecting rotation; prompts for bevel amount (pixels); snaps to grid when enabled; inserts into `wallsPoly`/`waterPoly`/`sandPoly` and removes originals; updates selection to new polys. (`src/editor/levelEditor.ts`)
 - Level Editor • Align/Distribute: Edit menu actions Align Left/Right/Top/Bottom/Center (H/V) and Distribute (H/V) for multi-selection. Alignment snaps objects to shared edges or centers; distribution computes even spacing across the selection span. (`src/editor/levelEditor.ts`)
 - Level Editor • Overlay Screenshot (Phase 1): Session-only tracing aid to place a screenshot over the editor grid. Tools → “Overlay Screenshot…” opens a file picker; View menu adds Overlay options (Show/Hide, Opacity +/- with `[`/`]`, Z‑Order Above/Below, Lock, Snap to Grid, Fit to Fairway, Reset Transform, Transform Mode → Move). Renders below geometry by default or above when toggled; keyboard supports nudges (Arrows, Shift multiplier), scale (`=`/`-`), and rotate (`,`/`.`). Excluded from saves/exports/thumbnails and gameplay. (`src/editor/levelEditor.ts`)
@@ -129,7 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
  - Level Editor • Alignment Aids UX: Alt temporarily disables guides during interactions; Ctrl forces grid‑only snapping (overrides alignment guides) for drag‑move, resize, and vertex drag. (`src/editor/levelEditor.ts`)
  - UI • Level Editor Menus: Moved Metadata, Suggest Par, Suggest Cup Positions, and Test Level under Editor Tools for better grouping. (`src/editor/levelEditor.ts`)
  - Level Editor • Menus: Tools dropdown now reflects disabled state for Copy/Cut/Paste/Duplicate and Undo/Redo based on current selection/history/clipboard. (`src/editor/levelEditor.ts`)
- - Level Editor • Objects menu: added `Walls45`, `Water45`, and `Sand45` entries. (`src/editor/levelEditor.ts`)
+ - Level Editor • Objects menu: streamlined polygon entries; Shift on `wallsPoly` / `waterPoly` / `sandPoly` provides 45° snapping, removing the need for separate 45° tools. (`src/editor/levelEditor.ts`)
   - Level Editor • Tools: Chamfer/Bevel conversion for rectangles (Walls/Water/Sand). One-click converts selected rect-like objects into beveled octagonal polygons, respecting rotation; prompts for bevel amount (pixels); snaps to grid when enabled; inserts into `wallsPoly`/`waterPoly`/`sandPoly` and removes originals; updates selection to new polys. (`src/editor/levelEditor.ts`)
  - Level Editor • Polygon preview: Delayed fill until 4 vertices for `wallsPoly`/`waterPoly`/`sandPoly` (and 45° variants) to avoid confusing early triangle fill while drafting the 3rd vertex. (`src/editor/levelEditor.ts`)
  - Level Editor • Polygon preview: Removed closing dashed segment while drafting; the outline remains open and only the placed edges are shown. A yellow dashed preview shows the next segment to the cursor. (`src/editor/levelEditor.ts`)

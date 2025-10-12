@@ -45,13 +45,138 @@ type Circle = { x: number; y: number; r: number };
 type Poly = { points: number[] };
 type Decoration = { x: number; y: number; w: number; h: number; kind: string };
 type Wall = Rect;
+type OneWayOrientation = 'N' | 'E' | 'S' | 'W';
+type OneWayWall = Rect & { orientation: OneWayOrientation };
 type Slope = { x: number; y: number; w: number; h: number; dir: 'N' | 'S' | 'E' | 'W' | string; strength?: number; falloff?: number; rot?: number };
+
+const ONE_WAY_VECTORS: Record<OneWayOrientation, { x: number; y: number }> = {
+  N: { x: 0, y: -1 },
+  E: { x: 1, y: 0 },
+  S: { x: 0, y: 1 },
+  W: { x: -1, y: 0 }
+};
+
+function drawEditorWallRect(ctx: CanvasRenderingContext2D, rect: Rect): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(rect.x + 2, rect.y + 2, rect.w, rect.h);
+  ctx.fillStyle = COLORS.wallFill;
+  ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'bevel';
+  ctx.miterLimit = 2.5;
+  ctx.strokeStyle = COLORS.wallStroke;
+  ctx.strokeRect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2);
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.beginPath();
+  ctx.moveTo(rect.x + 1, rect.y + 1);
+  ctx.lineTo(rect.x + rect.w - 1, rect.y + 1);
+  ctx.moveTo(rect.x + 1, rect.y + 1);
+  ctx.lineTo(rect.x + 1, rect.y + rect.h - 1);
+  ctx.stroke();
+}
+
+function drawEditorOneWayArrow(ctx: CanvasRenderingContext2D, gate: OneWayWall): void {
+  const dir = ONE_WAY_VECTORS[gate.orientation];
+  const cx = gate.x + gate.w / 2;
+  const cy = gate.y + gate.h / 2;
+  const span = (gate.orientation === 'E' || gate.orientation === 'W') ? gate.w : gate.h;
+  const thickness = (gate.orientation === 'E' || gate.orientation === 'W') ? gate.h : gate.w;
+  const length = Math.max(14, Math.min(span * 0.6, thickness * 1.6));
+  const shaft = Math.max(4, thickness * 0.45);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(Math.atan2(dir.y, dir.x));
+
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath();
+  ctx.moveTo(-length * 0.45 + 1.5, -shaft * 0.5 + 1.5);
+  ctx.lineTo(-length * 0.45 + 1.5, shaft * 0.5 + 1.5);
+  ctx.lineTo(length * 0.1 + 1.5, shaft * 0.5 + 1.5);
+  ctx.lineTo(length * 0.1 + 1.5, shaft * 0.9 + 1.5);
+  ctx.lineTo(length * 0.55 + 1.5, 1.5);
+  ctx.lineTo(length * 0.1 + 1.5, -shaft * 0.9 + 1.5);
+  ctx.lineTo(length * 0.1 + 1.5, -shaft * 0.5 + 1.5);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = COLORS.fairwayLine;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-length * 0.45, -shaft * 0.5);
+  ctx.lineTo(-length * 0.45, shaft * 0.5);
+  ctx.lineTo(length * 0.1, shaft * 0.5);
+  ctx.lineTo(length * 0.1, shaft * 0.9);
+  ctx.lineTo(length * 0.55, 0);
+  ctx.lineTo(length * 0.1, -shaft * 0.9);
+  ctx.lineTo(length * 0.1, -shaft * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function cycleOneWayOrientation(current: OneWayOrientation, order: OneWayOrientation[], step: number): OneWayOrientation {
+  const len = order.length;
+  const idx = order.indexOf(current);
+  const next = (idx + step) % len;
+  return order[(next + len) % len];
+}
+
+function describeOneWayOrientation(orientation: OneWayOrientation): string {
+  switch (orientation) {
+    case 'N': return 'Blocks southbound (arrow ↑)';
+    case 'E': return 'Blocks westbound (arrow →)';
+    case 'S': return 'Blocks northbound (arrow ↓)';
+    case 'W':
+    default: return 'Blocks eastbound (arrow ←)';
+  }
+}
+
+export function rectLikeToPolygonPoints(rect: { x: number; y: number; w: number; h: number; rot?: number }): number[] {
+  const rx = typeof rect.x === 'number' ? rect.x : 0;
+  const ry = typeof rect.y === 'number' ? rect.y : 0;
+  const rw = typeof rect.w === 'number' ? rect.w : 0;
+  const rh = typeof rect.h === 'number' ? rect.h : 0;
+  const rot = typeof rect.rot === 'number' ? rect.rot : 0;
+
+  const cx = rx + rw / 2;
+  const cy = ry + rh / 2;
+  const corners = [
+    { x: rx, y: ry },
+    { x: rx + rw, y: ry },
+    { x: rx + rw, y: ry + rh },
+    { x: rx, y: ry + rh }
+  ];
+
+  if (!rot) {
+    const pts: number[] = [];
+    for (const c of corners) {
+      pts.push(c.x, c.y);
+    }
+    return pts;
+  }
+
+  const s = Math.sin(rot);
+  const c = Math.cos(rot);
+  const pts: number[] = [];
+  for (const corner of corners) {
+    const dx = corner.x - cx;
+    const dy = corner.y - cy;
+    const wx = cx + dx * c - dy * s;
+    const wy = cy + dx * s + dy * c;
+    pts.push(wx, wy);
+  }
+  return pts;
+}
 
 // Discriminated union of selectable objects in the editor
 type SelectableObject =
   | { type: 'tee'; object: { x: number; y: number } }
   | { type: 'cup'; object: { x: number; y: number; r: number } }
   | { type: 'wall'; object: Wall; index: number }
+  | { type: 'oneWayWall'; object: OneWayWall; index: number }
   | { type: 'wallsPoly'; object: Poly; index: number }
   | { type: 'post'; object: Circle; index: number }
   | { type: 'decoration'; object: Decoration; index: number }
@@ -64,10 +189,10 @@ type SelectableObject =
   | { type: 'overlay'; object: any };
 
 export type EditorTool =
-  | 'select' | 'tee' | 'cup' | 'wall' | 'wallsPoly' | 'walls45' | 'post' | 'bridge' | 'water' | 'waterPoly' | 'water45' | 'sand' | 'sandPoly' | 'sand45' | 'hill' | 'decoration' | 'measure';
+  | 'select' | 'tee' | 'cup' | 'wall' | 'oneWayWall' | 'wallsPoly' | 'post' | 'bridge' | 'water' | 'waterPoly' | 'sand' | 'sandPoly' | 'hill' | 'decoration' | 'measure';
 
 export type EditorAction =
-  | 'save' | 'saveAs' | 'load' | 'import' | 'importScreenshot' | 'importAnnotate' | 'export' | 'new' | 'delete' | 'test' | 'metadata' | 'suggestPar' | 'suggestCup' | 'gridToggle' | 'slopeArrowsToggle' | 'previewFillOnClose' | 'previewDashedNext' | 'alignmentGuides' | 'guideDetailsToggle' | 'rulersToggle' | 'back' | 'undo' | 'redo' | 'copy' | 'cut' | 'paste' | 'duplicate' | 'chamfer' | 'angledCorridor' | 'courseCreator'
+  | 'save' | 'saveAs' | 'load' | 'import' | 'importScreenshot' | 'importAnnotate' | 'export' | 'new' | 'delete' | 'test' | 'metadata' | 'suggestPar' | 'suggestCup' | 'gridToggle' | 'slopeArrowsToggle' | 'previewFillOnClose' | 'previewDashedNext' | 'alignmentGuides' | 'guideDetailsToggle' | 'rulersToggle' | 'back' | 'undo' | 'redo' | 'copy' | 'cut' | 'paste' | 'duplicate' | 'convertToPolygon' | 'chamfer' | 'angledCorridor' | 'courseCreator'
   // Overlay Screenshot actions (View menu + Tools launcher)
   | 'overlayOpen' | 'overlayToggle' | 'overlayOpacityUp' | 'overlayOpacityDown' | 'overlayZToggle' | 'overlayLockToggle' | 'overlaySnapToggle' | 'overlayFitFairway' | 'overlayFitCanvas' | 'overlayReset' | 'overlayFlipH' | 'overlayFlipV' | 'overlayThroughClick' | 'overlayAspectToggle' | 'overlayCalibrateScale' | 'overlayRemove'
   // Object-level snapping
@@ -78,7 +203,7 @@ export type EditorAction =
   | 'showHelp'
   | 'alignLeft' | 'alignRight' | 'alignTop' | 'alignBottom' | 'alignCenterH' | 'alignCenterV' | 'distributeH' | 'distributeV';
 
-export type EditorMenuId = 'file' | 'edit' | 'view' | 'objects' | 'decorations' | 'tools' | 'help';
+export type EditorMenuId = 'file' | 'edit' | 'view' | 'objects' | 'decorations' | 'tools' | 'overlaySettings' | 'help';
 
 export type EditorMenuItem =
   | { kind: 'tool'; tool: EditorTool }
@@ -91,6 +216,31 @@ export type EditorHotspot =
   | { kind: 'menu'; menu: EditorMenuId; x: number; y: number; w: number; h: number }
   | { kind: 'menuItem'; menu: EditorMenuId; item: EditorMenuItem; x: number; y: number; w: number; h: number };
 
+type ContextMenuAction =
+  | 'copy'
+  | 'cut'
+  | 'paste'
+  | 'delete'
+  | 'duplicate'
+  | 'convertToPolygon'
+  | 'polygonAddVertex'
+  | 'polygonRemoveVertex'
+  | 'postRadius'
+  | 'hillDirection'
+  | 'oneWayDirection'
+  | 'toggleGrid'
+  | 'toggleAlignmentGuides'
+  | 'toggleGuideDetails'
+  | 'toggleRulers'
+  | 'toggleSlopeArrows'
+  | 'toggleToolInfoBar'
+  | 'togglePreviewFill'
+  | 'togglePreviewDashed';
+
+type EditorContextMenuItem =
+  | { kind: 'item'; action: ContextMenuAction; label: string; enabled?: boolean; checked?: boolean }
+  | { kind: 'separator' };
+
 // Adapter interface to decouple editor module from main globals.
 // We will extend this incrementally as we migrate code.
 // Level type definition
@@ -101,6 +251,7 @@ export type Level = {
   tee: { x: number; y: number };
   cup: { x: number; y: number; r: number };
   walls: Array<{ x: number; y: number; w: number; h: number }>;
+  oneWayWalls?: Array<{ x: number; y: number; w: number; h: number; orientation: OneWayOrientation }>;
   wallsPoly: Array<{ points: number[] }>;
   posts: Array<{ x: number; y: number; r: number }>;
   bridges: Array<{ x: number; y: number; w: number; h: number }>;
@@ -221,6 +372,12 @@ class LevelEditorImpl implements LevelEditor {
   private env: EditorEnv | null = null;
   private gridSize: number = 20;
   private editorMenuActiveItemIndex: number = -1;
+  // Context menu state
+  private contextMenuVisible: boolean = false;
+  private contextMenuPosition: { x: number; y: number } = { x: 0, y: 0 };
+  private contextMenuItems: EditorContextMenuItem[] = [];
+  private contextMenuHotspots: Array<{ action: ContextMenuAction; x: number; y: number; w: number; h: number; enabled: boolean }> = [];
+  private contextMenuHit: { kind: 'object' | 'vertex' | 'edge' | 'empty'; object?: SelectableObject | null; vertexIndex?: number; edgeIndex?: number; point?: { x: number; y: number } } = { kind: 'empty' };
   // Per-object snap to grid (move/create). Mirrors overlaySnapToGrid but for editor objects.
   private objectSnapToGrid: boolean = true;
   // Suggest Cup markers (transient hints rendered on canvas)
@@ -242,6 +399,8 @@ class LevelEditorImpl implements LevelEditor {
   private clipboard: SelectableObject[] = [];
   private clipboardOffset: { x: number; y: number } = { x: 0, y: 0 };
   private lastMousePosition: { x: number; y: number } = { x: 400, y: 300 };
+  private currentOneWayOrientation: OneWayOrientation = 'N';
+  private readonly oneWayOrientationOrder: OneWayOrientation[] = ['N', 'E', 'S', 'W'];
 
   // Drag state for rectangle placements
   private isEditorDragging = false;
@@ -305,6 +464,19 @@ class LevelEditorImpl implements LevelEditor {
   // Cup lint cache (warnings for current configuration)
   private cupLintWarnings: string[] = [];
   private cupLintLastMs: number = 0;
+
+  private isSameSelectable(a: SelectableObject | null | undefined, b: SelectableObject | null | undefined): boolean {
+    if (!a || !b) return false;
+    if (a.type !== b.type) return false;
+    const idxA = (a as any).index;
+    const idxB = (b as any).index;
+    const hasIdxA = typeof idxA === 'number';
+    const hasIdxB = typeof idxB === 'number';
+    if (hasIdxA || hasIdxB) {
+      return hasIdxA && hasIdxB && idxA === idxB;
+    }
+    return (a as any).object === (b as any).object;
+  }
   
   // Polygon vertex dragging state
   private isVertexDragging: boolean = false;
@@ -312,7 +484,10 @@ class LevelEditorImpl implements LevelEditor {
   
   // Hill direction control state
   private hillDirectionPicker: { x: number; y: number; visible: boolean; selectedDir: string } | null = null;
-  
+
+  // One-way wall direction control state
+  private oneWayDirectionPicker: { x: number; y: number; visible: boolean; selectedDir: OneWayOrientation; gateIndex: number } | null = null;
+
   // Post radius control state
   private postRadiusPicker: { x: number; y: number; visible: boolean; selectedRadius: number; postIndex: number } | null = null;
   private rotationCenter: { x: number; y: number } | null = null;
@@ -377,6 +552,127 @@ class LevelEditorImpl implements LevelEditor {
     const sx = dx < 0 ? -1 : 1;
     const sy = dy < 0 ? -1 : 1;
     return { x: prevX + sx * len, y: prevY + sy * len };
+  }
+
+  // Help overlay: hierarchical pages with back navigation
+  private async openHelpOverlay(env: EditorEnv): Promise<void> {
+    const indexItems: Array<{ label: string; value: string }> = [
+      { label: 'Global', value: 'global' },
+      { label: 'Selection', value: 'selection' },
+      { label: 'Marquee', value: 'marquee' },
+      { label: 'Grid / Rulers / Guides', value: 'grid' },
+      { label: 'Polygons', value: 'polygons' },
+      { label: 'Measure', value: 'measure' },
+      { label: 'Posts', value: 'posts' },
+      { label: 'Rect Tools', value: 'rect' },
+      { label: 'Overlay Screenshot', value: 'overlay' },
+      { label: 'Edit & Shortcuts', value: 'edit' },
+      { label: 'Tool Info Bar', value: 'infobar' }
+    ];
+
+    let page: 'index' | string = 'index';
+    let startIndex = 0;
+    while (true) {
+      if (page === 'index') {
+        const res = await env.showList('Level Editor Help — Tools', indexItems, startIndex);
+        if (!res) break;
+        page = String((res as any).value || 'index');
+        startIndex = Math.max(0, indexItems.findIndex(i => i.value === page));
+        continue;
+      }
+
+      const lines: string[] = [];
+      switch (page) {
+        case 'global':
+          lines.push(
+            'Esc: Cancel current action',
+            'Enter: Confirm (varies by tool)'
+          );
+          break;
+        case 'selection':
+          lines.push(
+            'Click or drag to select (Contain; Alt=Intersect)',
+            'Arrows: Nudge',
+            'Shift: Axis Lock',
+            'Ctrl: Grid-only',
+            'Alt: Disable Guides',
+            'Polygon edit (selection): Alt+Click Vertex removes; Double‑click Edge inserts'
+          );
+          break;
+        case 'marquee':
+          lines.push(
+            'Marquee selection is Contain by default',
+            'Hold Alt to switch to Intersect during drag'
+          );
+          break;
+        case 'grid':
+          lines.push(
+            'View menu toggles: Grid, Rulers, Guides',
+            'Ctrl forces Grid-only during interactions'
+          );
+          break;
+        case 'polygons':
+          lines.push(
+            'Click to add vertices; Enter/Click near start closes; Backspace: Undo last',
+            'Shift: 45° Angle Snap  •  Ctrl: Grid-only  •  Alt: Disable Guides',
+            'Alt+Click Vertex: Remove  •  Double‑click near edge: Insert Vertex',
+            'Join Bevel: toggle while drafting (see Info Bar)'
+          );
+          break;
+        case 'measure':
+          lines.push(
+            'Click-drag to measure; Enter: Pin; Esc: Cancel',
+            'Right-click: Clear current; Double‑click: Clear pinned'
+          );
+          break;
+        case 'posts':
+          lines.push(
+            'Click to place post; Double‑click (when selected) to change radius',
+            'Ctrl: Grid-only  •  Alt: Disable Guides'
+          );
+          break;
+        case 'rect':
+          lines.push(
+            'Click-drag to place Walls/Water/Sand/Bridge/Hill',
+            'Shift: Axis Lock  •  Ctrl: Grid-only  •  Alt: Disable Guides'
+          );
+          break;
+        case 'overlay':
+          lines.push(
+            '[ / ]: Opacity ±5% (Shift=±10%)',
+            '=/−: Scale  •  ,/. : Rotate',
+            'Select overlay to Move/Resize/Rotate',
+            'Through‑click, Fit/Reset, Lock, Preserve Aspect, Flip H/V, Calibrate Scale: see View/Tools menu'
+          );
+          break;
+        case 'edit':
+          lines.push(
+            'Undo/Redo: Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y',
+            'Copy/Cut/Paste/Duplicate: Ctrl+C / X / V / D',
+            'Delete: Delete / Backspace'
+          );
+          break;
+        case 'infobar':
+          lines.push(
+            'Bottom toolbar shows live metrics and shortcuts per-tool',
+            'Suppresses obstructive in-canvas bubbles when active'
+          );
+          break;
+        default:
+          lines.push('No details available');
+          break;
+      }
+
+      const detailItems = lines.map((s, i) => ({ label: s, value: `line:${i}` }));
+      detailItems.push({ label: 'Back', value: 'back' });
+      const back = await env.showList(
+        `Help — ${indexItems.find(i => i.value === page)?.label || ''}`,
+        detailItems,
+        Math.max(0, detailItems.length - 1)
+      );
+      if (!back || (back as any).value === 'back') { page = 'index'; continue; }
+      // Stay on same page for any non-Back selection
+    }
   }
 
   private renderParCandidatesSummary(env: EditorEnv): void {
@@ -888,8 +1184,7 @@ class LevelEditorImpl implements LevelEditor {
     let ny = snapGrid(desired.y);
     if (prev) {
       const use45 = (
-        ((tool === 'walls45' || tool === 'water45' || tool === 'sand45') && !modifiers.ctrl) ||
-        ((tool === 'wallsPoly' || tool === 'waterPoly' || tool === 'sandPoly') && modifiers.shift)
+        (tool === 'wallsPoly' || tool === 'waterPoly' || tool === 'sandPoly') && modifiers.shift
       );
       if (use45) {
         const c = this.constrainTo45(prev.x, prev.y, nx, ny, gridOn, gridSize);
@@ -1155,6 +1450,10 @@ class LevelEditorImpl implements LevelEditor {
     this.dragMoveStart = null;
     this.isVertexDragging = false;
     this.vertexDrag = null;
+    this.contextMenuVisible = false;
+    this.contextMenuItems = [];
+    this.contextMenuHotspots = [];
+    this.contextMenuHit = { kind: 'empty' };
   }
 
   // Fully reset the editor session so that re-entering starts fresh
@@ -1166,6 +1465,7 @@ class LevelEditorImpl implements LevelEditor {
     this.selectedObjects = [] as any;
     this.openEditorMenu = null;
     this.uiHotspots = [];
+    this.contextMenuHotspots = [];
     this.editorMenuActiveItemIndex = -1;
     // Clear transient interaction state
     this.clearDragState();
@@ -1295,6 +1595,10 @@ class LevelEditorImpl implements LevelEditor {
       } else if (clipObj.type === 'post') {
         gs.posts.push(newObj);
         newSelection.push({ type: 'post', object: newObj, index: gs.posts.length - 1 });
+      } else if (clipObj.type === 'oneWayWall') {
+        if (!Array.isArray(gs.oneWayWalls)) gs.oneWayWalls = [];
+        gs.oneWayWalls.push(newObj);
+        newSelection.push({ type: 'oneWayWall', object: newObj, index: gs.oneWayWalls.length - 1 } as any);
       } else if (clipObj.type === 'water') {
         gs.waters.push(newObj);
         newSelection.push({ type: 'water', object: newObj, index: gs.waters.length - 1 });
@@ -1336,6 +1640,119 @@ class LevelEditorImpl implements LevelEditor {
     // Copy current selection and paste at last mouse position (uses snapping/clamping inside paste)
     this.copySelectedObjects();
     this.pasteObjects(this.lastMousePosition.x, this.lastMousePosition.y);
+  }
+
+  private convertRectanglesToPolygons(env: EditorEnv, target?: SelectableObject | null): void {
+    if (!this.env) return;
+    const selectionHasRect = this.selectedObjects.some(o => o && (o.type === 'wall' || o.type === 'water' || o.type === 'sand'));
+    const source = selectionHasRect ? this.selectedObjects : (target ? [target] : this.selectedObjects);
+    const seen = new Set<string>();
+    const eligible: Array<SelectableObject & { index: number }> = source.filter((obj): obj is SelectableObject & { index: number } => {
+      if (!obj) return false;
+      if (obj.type !== 'wall' && obj.type !== 'water' && obj.type !== 'sand') return false;
+      if (typeof (obj as any).index !== 'number') return false;
+      const key = `${obj.type}:${(obj as any).index}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    if (eligible.length === 0) {
+      try {
+        if (target && target.type !== 'wall' && target.type !== 'water' && target.type !== 'sand') {
+          env.showToast('Only wall, water, or sand rectangles can be converted');
+        } else {
+          env.showToast('Select a wall, water, or sand rectangle to convert');
+        }
+      } catch {}
+      return;
+    }
+
+    const conversions = eligible.map(sel => {
+      const rect: any = sel.object;
+      const points = rectLikeToPolygonPoints(rect ?? {});
+      const targetType: 'wallsPoly' | 'waterPoly' | 'sandPoly' = sel.type === 'wall' ? 'wallsPoly' : sel.type === 'water' ? 'waterPoly' : 'sandPoly';
+      const removalType: 'wall' | 'water' | 'sand' = sel.type as any;
+      return { sel, points, targetType, removalType };
+    }).filter(c => c.points.length >= 8);
+
+    if (conversions.length === 0) {
+      try { env.showToast('Nothing to convert'); } catch {}
+      return;
+    }
+
+    this.pushUndoSnapshot(`Convert ${conversions.length} rectangle${conversions.length === 1 ? '' : 's'} to polygon${conversions.length === 1 ? '' : 's'}`);
+
+    const gs = env.getGlobalState();
+    if (!Array.isArray(gs.walls)) gs.walls = [];
+    if (!Array.isArray(gs.waters)) gs.waters = [];
+    if (!Array.isArray(gs.sands)) gs.sands = [];
+    if (!Array.isArray(gs.polyWalls)) gs.polyWalls = [];
+    if (!Array.isArray(gs.watersPoly)) gs.watersPoly = [];
+    if (!Array.isArray(gs.sandsPoly)) gs.sandsPoly = [];
+
+    const created: SelectableObject[] = [];
+    const editorData = this.editorLevelData;
+    if (editorData) {
+      if (!Array.isArray(editorData.wallsPoly)) editorData.wallsPoly = [];
+      if (!Array.isArray(editorData.waterPoly)) editorData.waterPoly = [];
+      if (!Array.isArray(editorData.sandPoly)) editorData.sandPoly = [];
+      if (!Array.isArray(editorData.walls)) editorData.walls = [];
+      if (!Array.isArray(editorData.water)) editorData.water = [];
+      if (!Array.isArray(editorData.sand)) editorData.sand = [];
+    }
+    const removals: Record<'wall' | 'water' | 'sand', number[]> = { wall: [], water: [], sand: [] };
+
+    for (const conv of conversions) {
+      if (conv.targetType === 'wallsPoly') {
+        const poly = { points: [...conv.points] };
+        (gs.polyWalls as any[]).push(poly);
+        const idx = (gs.polyWalls as any[]).length - 1;
+        created.push({ type: 'wallsPoly', object: (gs.polyWalls as any[])[idx], index: idx } as any);
+        if (editorData) {
+          editorData.wallsPoly!.push(JSON.parse(JSON.stringify(poly)));
+        }
+      } else if (conv.targetType === 'waterPoly') {
+        const poly = { points: [...conv.points] };
+        (gs.watersPoly as any[]).push(poly);
+        const idx = (gs.watersPoly as any[]).length - 1;
+        created.push({ type: 'waterPoly', object: (gs.watersPoly as any[])[idx], index: idx } as any);
+        if (editorData) {
+          editorData.waterPoly!.push(JSON.parse(JSON.stringify(poly)));
+        }
+      } else {
+        const poly = { points: [...conv.points] };
+        (gs.sandsPoly as any[]).push(poly);
+        const idx = (gs.sandsPoly as any[]).length - 1;
+        created.push({ type: 'sandPoly', object: (gs.sandsPoly as any[])[idx], index: idx } as any);
+        if (editorData) {
+          editorData.sandPoly!.push(JSON.parse(JSON.stringify(poly)));
+        }
+      }
+      removals[conv.removalType].push(conv.sel.index);
+    }
+
+    for (const key of Object.keys(removals) as Array<'wall' | 'water' | 'sand'>) {
+      const indices = removals[key];
+      if (!indices.length) continue;
+      const arr = key === 'wall' ? (gs.walls as any[]) : key === 'water' ? (gs.waters as any[]) : (gs.sands as any[]);
+      const editorArr = (() => {
+        if (!editorData) return null;
+        if (key === 'wall') return editorData.walls ?? null;
+        if (key === 'water') return editorData.water ?? null;
+        return editorData.sand ?? null;
+      })();
+      indices.sort((a, b) => b - a);
+      for (const idx of indices) {
+        if (idx >= 0 && idx < arr.length) arr.splice(idx, 1);
+        if (editorArr && idx >= 0 && idx < editorArr.length) editorArr.splice(idx, 1);
+      }
+    }
+
+    this.selectedObjects = created;
+    env.setGlobalState(gs);
+    this.syncEditorDataFromGlobals(env);
+    try { env.showToast(`Converted ${conversions.length} rectangle${conversions.length === 1 ? '' : 's'} to polygon${conversions.length === 1 ? '' : 's'}`); } catch {}
   }
 
   // Convert selected rect-like objects (wall/water/sand) into beveled polygons (octagons) respecting rotation
@@ -1538,13 +1955,13 @@ class LevelEditorImpl implements LevelEditor {
     const poly = { points: [...this.polygonInProgress.points] };
     const gs = env.getGlobalState();
 
-    if (this.polygonInProgress.tool === 'wallsPoly' || this.polygonInProgress.tool === 'walls45') {
+    if (this.polygonInProgress.tool === 'wallsPoly') {
       gs.polyWalls.push(poly);
       if (this.editorLevelData) this.editorLevelData.wallsPoly.push(poly);
-    } else if (this.polygonInProgress.tool === 'waterPoly' || this.polygonInProgress.tool === 'water45') {
+    } else if (this.polygonInProgress.tool === 'waterPoly') {
       gs.watersPoly.push(poly);
       if (this.editorLevelData) this.editorLevelData.waterPoly.push(poly);
-    } else if (this.polygonInProgress.tool === 'sandPoly' || this.polygonInProgress.tool === 'sand45') {
+    } else if (this.polygonInProgress.tool === 'sandPoly') {
       gs.sandsPoly.push(poly);
       if (this.editorLevelData) this.editorLevelData.sandPoly.push(poly);
     }
@@ -1554,6 +1971,10 @@ class LevelEditorImpl implements LevelEditor {
     // Clear transient guide visuals after commit
     this.liveGuides = [];
     this.liveGuideBubbles = [];
+    this.contextMenuVisible = false;
+    this.contextMenuItems = [];
+    this.contextMenuHotspots = [];
+    this.contextMenuHit = { kind: 'empty' };
   }
 
   // Menu definitions
@@ -1603,23 +2024,7 @@ class LevelEditorImpl implements LevelEditor {
         { label: 'Alignment Guides', item: { kind: 'action', action: 'alignmentGuides' } },
         { label: 'Guide Details', item: { kind: 'action', action: 'guideDetailsToggle' } },
         { label: 'Rulers', item: { kind: 'action', action: 'rulersToggle' } },
-        { label: 'Tool Info Bar', item: { kind: 'action', action: 'toolInfoBarToggle' } },
-        // Overlay Screenshot options
-        { label: 'Overlay: Show/Hide', item: { kind: 'action', action: 'overlayToggle' } },
-        { label: 'Overlay: Opacity +', item: { kind: 'action', action: 'overlayOpacityUp' } },
-        { label: 'Overlay: Opacity -', item: { kind: 'action', action: 'overlayOpacityDown' } },
-        { label: 'Overlay: Z-Order (Above/Below)', item: { kind: 'action', action: 'overlayZToggle' } },
-        { label: 'Overlay: Lock', item: { kind: 'action', action: 'overlayLockToggle' } },
-        { label: 'Overlay: Snap to Grid', item: { kind: 'action', action: 'overlaySnapToggle' } },
-        { label: 'Overlay: Fit to Fairway', item: { kind: 'action', action: 'overlayFitFairway' } },
-        { label: 'Overlay: Fit to Canvas', item: { kind: 'action', action: 'overlayFitCanvas' } },
-        { label: 'Overlay: Reset Transform', item: { kind: 'action', action: 'overlayReset' } },
-        { label: 'Overlay: Preserve Aspect', item: { kind: 'action', action: 'overlayAspectToggle' } },
-        { label: 'Overlay: Flip Horizontal', item: { kind: 'action', action: 'overlayFlipH' } },
-        { label: 'Overlay: Flip Vertical', item: { kind: 'action', action: 'overlayFlipV' } },
-        { label: 'Overlay: Through-click (Above)', item: { kind: 'action', action: 'overlayThroughClick' } },
-        { label: 'Overlay: Calibrate Scale…', item: { kind: 'action', action: 'overlayCalibrateScale' } },
-        { label: 'Overlay: Remove', item: { kind: 'action', action: 'overlayRemove' } }
+        { label: 'Tool Info Bar', item: { kind: 'action', action: 'toolInfoBarToggle' } }
       ]
     },
     objects: {
@@ -1629,15 +2034,13 @@ class LevelEditorImpl implements LevelEditor {
         { label: 'Cup', item: { kind: 'tool', tool: 'cup' } },
         { label: 'Post', item: { kind: 'tool', tool: 'post' }, separator: true },
         { label: 'Wall', item: { kind: 'tool', tool: 'wall' } },
+        { label: 'One-way Wall', item: { kind: 'tool', tool: 'oneWayWall' } },
         { label: 'WallsPoly', item: { kind: 'tool', tool: 'wallsPoly' } },
-        { label: 'Walls45', item: { kind: 'tool', tool: 'walls45' } },
         { label: 'Bridge', item: { kind: 'tool', tool: 'bridge' }, separator: true },
         { label: 'Water', item: { kind: 'tool', tool: 'water' } },
         { label: 'WaterPoly', item: { kind: 'tool', tool: 'waterPoly' } },
-        { label: 'Water45', item: { kind: 'tool', tool: 'water45' } },
         { label: 'Sand', item: { kind: 'tool', tool: 'sand' } },
         { label: 'SandPoly', item: { kind: 'tool', tool: 'sandPoly' } },
-        { label: 'Sand45', item: { kind: 'tool', tool: 'sand45' } },
         { label: 'Hill', item: { kind: 'tool', tool: 'hill' } }
       ]
     },
@@ -1655,15 +2058,36 @@ class LevelEditorImpl implements LevelEditor {
       items: [
         { label: 'Select Tool', item: { kind: 'tool', tool: 'select' } },
         { label: 'Measure Tool', item: { kind: 'tool', tool: 'measure' } },
-        { label: 'Overlay Screenshot…', item: { kind: 'action', action: 'overlayOpen' } },
         { label: 'Metadata', item: { kind: 'action', action: 'metadata' } },
         { label: 'Suggest Par', item: { kind: 'action', action: 'suggestPar' } },
         { label: 'Suggest Cup Positions', item: { kind: 'action', action: 'suggestCup' } },
         { label: 'Test Level', item: { kind: 'action', action: 'test' }, separator: true },
+        { label: 'Convert Rectangles to Polygons', item: { kind: 'action', action: 'convertToPolygon' } },
         { label: 'Chamfer Bevel…', item: { kind: 'action', action: 'chamfer' } },
         { label: 'Angled Corridor…', item: { kind: 'action', action: 'angledCorridor' } },
         // Admin-only tool entry (conditionally rendered at runtime)
         { label: 'Course Creator', item: { kind: 'action', action: 'courseCreator' }, separator: true }
+      ]
+    },
+    overlaySettings: {
+      title: 'Overlay Settings',
+      items: [
+        { label: 'Overlay Screenshot…', item: { kind: 'action', action: 'overlayOpen' } },
+        { label: 'Show / Hide Overlay', item: { kind: 'action', action: 'overlayToggle' } },
+        { label: 'Opacity + (Shift=+10%)', item: { kind: 'action', action: 'overlayOpacityUp' } },
+        { label: 'Opacity - (Shift=-10%)', item: { kind: 'action', action: 'overlayOpacityDown' } },
+        { label: 'Z-Order (Above / Below)', item: { kind: 'action', action: 'overlayZToggle' } },
+        { label: 'Lock / Unlock', item: { kind: 'action', action: 'overlayLockToggle' } },
+        { label: 'Snap to Grid', item: { kind: 'action', action: 'overlaySnapToggle' } },
+        { label: 'Fit to Fairway', item: { kind: 'action', action: 'overlayFitFairway' } },
+        { label: 'Fit to Canvas', item: { kind: 'action', action: 'overlayFitCanvas' } },
+        { label: 'Reset Transform', item: { kind: 'action', action: 'overlayReset' } },
+        { label: 'Preserve Aspect', item: { kind: 'action', action: 'overlayAspectToggle' } },
+        { label: 'Flip Horizontal', item: { kind: 'action', action: 'overlayFlipH' } },
+        { label: 'Flip Vertical', item: { kind: 'action', action: 'overlayFlipV' } },
+        { label: 'Through-click (When Above)', item: { kind: 'action', action: 'overlayThroughClick' } },
+        { label: 'Calibrate Scale…', item: { kind: 'action', action: 'overlayCalibrateScale' } },
+        { label: 'Remove Overlay', item: { kind: 'action', action: 'overlayRemove' } }
       ]
     },
     help: {
@@ -1699,6 +2123,7 @@ class LevelEditorImpl implements LevelEditor {
         tee: { x: globalState.COURSE_MARGIN + 60, y: Math.floor(globalState.HEIGHT / 2) },
         cup: { x: globalState.WIDTH - globalState.COURSE_MARGIN - 60, y: Math.floor(globalState.HEIGHT / 2), r: defaultCupR },
         walls: [],
+        oneWayWalls: [],
         wallsPoly: [],
         posts: [],
         bridges: [],
@@ -1724,6 +2149,7 @@ class LevelEditorImpl implements LevelEditor {
       waters: this.editorLevelData.water ?? [],
       watersPoly: this.editorLevelData.waterPoly ?? [],
       decorations: this.editorLevelData.decorations ?? [],
+      oneWayWalls: this.editorLevelData.oneWayWalls ?? [],
       hills: this.editorLevelData.hills ?? [],
       bridges: this.editorLevelData.bridges ?? [],
       posts: this.editorLevelData.posts ?? [],
@@ -1825,8 +2251,20 @@ class LevelEditorImpl implements LevelEditor {
     }
 
     // Pull globals for geometry render
-    const gs = env.getGlobalState();
-    const { waters, watersPoly, sands, sandsPoly, bridges, hills, decorations, walls, polyWalls, posts, ball, hole } = gs as any;
+    const gs = env.getGlobalState() ?? {};
+    const waters: Rect[] = Array.isArray((gs as any).waters) ? (gs as any).waters : [];
+    const watersPoly: Poly[] = Array.isArray((gs as any).watersPoly) ? (gs as any).watersPoly : [];
+    const sands: Rect[] = Array.isArray((gs as any).sands) ? (gs as any).sands : [];
+    const sandsPoly: Poly[] = Array.isArray((gs as any).sandsPoly) ? (gs as any).sandsPoly : [];
+    const bridges: Rect[] = Array.isArray((gs as any).bridges) ? (gs as any).bridges : [];
+    const hills: Slope[] = Array.isArray((gs as any).hills) ? (gs as any).hills : [];
+    const decorations: Decoration[] = Array.isArray((gs as any).decorations) ? (gs as any).decorations : [];
+    const walls: Wall[] = Array.isArray((gs as any).walls) ? (gs as any).walls : [];
+    const oneWayWalls: OneWayWall[] = Array.isArray((gs as any).oneWayWalls) ? (gs as any).oneWayWalls : [];
+    const polyWalls: Poly[] = Array.isArray((gs as any).polyWalls) ? (gs as any).polyWalls : [];
+    const posts: Circle[] = Array.isArray((gs as any).posts) ? (gs as any).posts : [];
+    const ball = (gs as any).ball ?? null;
+    const hole = (gs as any).hole ?? null;
 
     // Terrain before walls
     // Water (rects)
@@ -1942,6 +2380,57 @@ class LevelEditorImpl implements LevelEditor {
         ctx.closePath();
         ctx.fill();
       }
+      // Optional subtle inner shadow on large polygons (matches rect styling)
+      {
+        const areaThreshold = 6000;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+        ctx.lineWidth = 2.4;
+        ctx.lineJoin = 'round';
+        for (const sp of sandsPoly) {
+          const pts = sp.points; if (!pts || pts.length < 6) continue;
+          let twiceArea = 0;
+          let cx = 0, cy = 0;
+          for (let i = 0, j = pts.length - 2; i < pts.length; i += 2) {
+            const xi = pts[i];
+            const yi = pts[i + 1];
+            const xj = pts[j];
+            const yj = pts[j + 1];
+            const cross = xi * yj - xj * yi;
+            twiceArea += cross;
+            cx += (xi + xj) * cross;
+            cy += (yi + yj) * cross;
+            j = i;
+          }
+          const area = twiceArea / 2;
+          if (Math.abs(area) < areaThreshold) continue;
+          const centroidScale = area !== 0 ? (1 / (3 * twiceArea)) : 0;
+          const centerX = area !== 0 ? cx * centroidScale : pts[0];
+          const centerY = area !== 0 ? cy * centroidScale : pts[1];
+          const inset = 2.5;
+          ctx.save();
+          ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+          for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+          ctx.closePath();
+          ctx.clip();
+          ctx.beginPath();
+          for (let i = 0; i < pts.length; i += 2) {
+            const px = pts[i];
+            const py = pts[i + 1];
+            const dx = px - centerX;
+            const dy = py - centerY;
+            const len = Math.hypot(dx, dy) || 1;
+            const ix = px - (dx / len) * inset;
+            const iy = py - (dy / len) * inset;
+            if (i === 0) ctx.moveTo(ix, iy);
+            else ctx.lineTo(ix, iy);
+          }
+          ctx.closePath();
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+      }
     }
     // Decorations clipped to fairway (render before walls for consistent layering with runtime)
     ctx.save();
@@ -1950,25 +2439,28 @@ class LevelEditorImpl implements LevelEditor {
     ctx.clip();
     for (const d of decorations) {
       if (d.kind === 'flowers') {
-        const step = 16;
-        for (let y = d.y; y < d.y + d.h; y += step) {
-          for (let x = d.x; x < d.x + d.w; x += step) {
-            ctx.save();
-            ctx.translate(x + 8, y + 8);
-            ctx.fillStyle = '#ffffff';
-            for (let i = 0; i < 4; i++) {
-              const ang = (i * Math.PI) / 2;
-              ctx.beginPath();
-              ctx.arc(Math.cos(ang) * 5, Math.sin(ang) * 5, 3, 0, Math.PI * 2);
-              ctx.fill();
-            }
-            ctx.fillStyle = '#d11e2a';
-            ctx.beginPath();
-            ctx.arc(0, 0, 2, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
+        const cx = d.x + d.w / 2;
+        const cy = d.y + d.h / 2;
+        const size = Math.max(12, Math.min(d.w, d.h));
+        const petalRadius = size * 0.35;
+        const centerRadius = size * 0.18;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.fillStyle = '#ffffff';
+        for (let i = 0; i < 4; i++) {
+          const ang = (i * Math.PI) / 2;
+          const px = Math.cos(ang) * petalRadius;
+          const py = Math.sin(ang) * petalRadius;
+          ctx.beginPath();
+          ctx.ellipse(px, py, petalRadius * 0.85, petalRadius * 0.55, ang, 0, Math.PI * 2);
+          ctx.fill();
         }
+        ctx.fillStyle = '#d11e2a';
+        ctx.beginPath();
+        ctx.arc(0, 0, centerRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     }
     ctx.restore();
@@ -1977,27 +2469,15 @@ class LevelEditorImpl implements LevelEditor {
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
       const obj: SelectableObject = { type: 'wall', object: w, index: i };
+      this.renderWithRotation(ctx, obj, () => drawEditorWallRect(ctx, w));
+    }
+    // One-way walls (rects with directional arrow)
+    for (let i = 0; i < oneWayWalls.length; i++) {
+      const gate = oneWayWalls[i] as OneWayWall;
+      const obj: SelectableObject = { type: 'oneWayWall', object: gate, index: i } as any;
       this.renderWithRotation(ctx, obj, () => {
-        // soft shadow to the bottom-right for depth
-        ctx.fillStyle = 'rgba(0,0,0,0.25)';
-        ctx.fillRect(w.x + 2, w.y + 2, w.w, w.h);
-        // face
-        ctx.fillStyle = COLORS.wallFill;
-        ctx.fillRect(w.x, w.y, w.w, w.h);
-        // rim stroke (source-over) with bevel joins for chamfers
-        ctx.lineWidth = 2;
-        ctx.lineJoin = 'bevel';
-        ctx.miterLimit = 2.5;
-        ctx.strokeStyle = COLORS.wallStroke;
-        ctx.strokeRect(w.x + 1, w.y + 1, w.w - 2, w.h - 2);
-        // highlight (top/left)
-        ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-        ctx.beginPath();
-        ctx.moveTo(w.x + 1, w.y + 1);
-        ctx.lineTo(w.x + w.w - 1, w.y + 1);
-        ctx.moveTo(w.x + 1, w.y + 1);
-        ctx.lineTo(w.x + 1, w.y + w.h - 1);
-        ctx.stroke();
+        drawEditorWallRect(ctx, gate);
+        drawEditorOneWayArrow(ctx, gate);
       });
     }
     // Polygon walls
@@ -2319,7 +2799,7 @@ class LevelEditorImpl implements LevelEditor {
     // Drag outline preview for rectangle tools
     if (
       this.isEditorDragging && this.editorDragTool && this.editorDragStart && this.editorDragCurrent && (
-        this.editorDragTool === 'wall' || this.editorDragTool === 'bridge' || this.editorDragTool === 'water' || this.editorDragTool === 'sand' || this.editorDragTool === 'hill'
+        this.editorDragTool === 'wall' || this.editorDragTool === 'oneWayWall' || this.editorDragTool === 'bridge' || this.editorDragTool === 'water' || this.editorDragTool === 'sand' || this.editorDragTool === 'hill'
       )
     ) {
       const x0 = this.editorDragStart.x;
@@ -2436,6 +2916,45 @@ class LevelEditorImpl implements LevelEditor {
       ctx.fillText('Click direction', picker.x, picker.y + size/2 + 15);
     }
 
+    // One-way wall direction picker
+    if (this.oneWayDirectionPicker && this.oneWayDirectionPicker.visible) {
+      const picker = this.oneWayDirectionPicker;
+      const size = 80;
+      const x = picker.x - size / 2;
+      const y = picker.y - size / 2;
+
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+      ctx.fillRect(x, y, size, size);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, size, size);
+
+      const mid = size / 2;
+      const pad = 14;
+      const dirOptions: Array<{ dir: OneWayOrientation; cx: number; cy: number; label: string }> = [
+        { dir: 'N', cx: x + mid, cy: y + pad, label: '↑' },
+        { dir: 'S', cx: x + mid, cy: y + size - pad, label: '↓' },
+        { dir: 'W', cx: x + pad, cy: y + mid, label: '←' },
+        { dir: 'E', cx: x + size - pad, cy: y + mid, label: '→' }
+      ];
+
+      ctx.font = '20px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (const opt of dirOptions) {
+        const isSelected = picker.selectedDir === opt.dir;
+        ctx.fillStyle = isSelected ? '#00ff00' : '#ffffff';
+        ctx.fillText(opt.label, opt.cx, opt.cy);
+      }
+
+      ctx.font = '12px Arial';
+      ctx.fillStyle = '#ffffff';
+      const desc = describeOneWayOrientation(picker.selectedDir);
+      ctx.fillText(desc, picker.x, y + size + 14);
+      ctx.fillText('Click direction', picker.x, y + size + 28);
+    }
+
     // Polygon in progress preview
     if (this.polygonInProgress && this.polygonInProgress.points.length >= 2) {
       const pts = this.polygonInProgress.points;
@@ -2455,8 +2974,8 @@ class LevelEditorImpl implements LevelEditor {
       }
       // Intentionally do not closePath() here to avoid drawing a closing dashed edge during preview.
       
-      // Fill based on tool type (treat 45° variants as their base types)
-      if (tool === 'waterPoly' || tool === 'water45') {
+      // Fill based on tool type
+      if (tool === 'waterPoly') {
         // Respect View toggle: only fill on close
         if (!this.previewFillOnClose && pts.length >= 8) {
           ctx.globalAlpha = 0.35;
@@ -2465,7 +2984,7 @@ class LevelEditorImpl implements LevelEditor {
           ctx.globalAlpha = 1;
         }
         ctx.strokeStyle = COLORS.waterStroke;
-      } else if (tool === 'sandPoly' || tool === 'sand45') {
+      } else if (tool === 'sandPoly') {
         if (!this.previewFillOnClose && pts.length >= 8) {
           ctx.globalAlpha = 0.35;
           ctx.fillStyle = COLORS.sandFill;
@@ -2473,7 +2992,7 @@ class LevelEditorImpl implements LevelEditor {
           ctx.globalAlpha = 1;
         }
         ctx.strokeStyle = COLORS.sandStroke;
-      } else if (tool === 'wallsPoly' || tool === 'walls45') {
+      } else if (tool === 'wallsPoly') {
         // Do not fill early for walls: wait until at least 4 points (unless View toggle forces no preview fill at all)
         if (!this.previewFillOnClose && pts.length >= 8) { // 4 points * 2 coords
           ctx.globalAlpha = 0.35;
@@ -2924,6 +3443,10 @@ class LevelEditorImpl implements LevelEditor {
     if (this.overlayVisible && this.overlayCanvas && this.overlayAbove) {
       this.renderOverlay(env);
     }
+
+    if (this.contextMenuVisible && this.contextMenuItems.length > 0) {
+      this.renderContextMenu(ctx);
+    }
     // Draw overlay transform handles when the overlay is selected with the Select Tool (single selection), and no menu is open
     if (
       this.overlayVisible && this.overlayCanvas && !this.overlayLocked &&
@@ -2949,7 +3472,7 @@ class LevelEditorImpl implements LevelEditor {
     ctx.font = '14px system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const menuIds: EditorMenuId[] = ['file', 'edit', 'view', 'objects', 'decorations', 'tools', 'help'];
+    const menuIds: EditorMenuId[] = ['file', 'edit', 'view', 'objects', 'decorations', 'tools', 'overlaySettings', 'help'];
     let mx = 8; const my = menubarH / 2;
     for (const menuId of menuIds) {
       const menu = this.EDITOR_MENUS[menuId];
@@ -3188,8 +3711,9 @@ class LevelEditorImpl implements LevelEditor {
 
     const titleize = (s: string) => s.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase()).trim();
     const toolLabel = titleize(this.selectedTool);
+    const showingParOverlay = !!(this.showParCandidates && this.parCandidates && this.parCandidates.length > 0);
 
-    let leftText = `${toolLabel}`;
+    let leftText = '';
     let rightText = '';
 
     const fitText = (text: string, maxW: number) => {
@@ -3207,8 +3731,19 @@ class LevelEditorImpl implements LevelEditor {
     const guidesOn = this.showAlignmentGuides;
 
     // Populate content by tool
-    const polyTools: EditorTool[] = ['wallsPoly','waterPoly','sandPoly','walls45','water45','sand45'];
-    if (polyTools.includes(this.selectedTool)) {
+    const polyTools: EditorTool[] = ['wallsPoly','waterPoly','sandPoly'];
+    if (showingParOverlay) {
+      const total = this.parCandidates!.length;
+      const best = this.parCandidates![0]?.candidate;
+      const bestPar = best ? `Par ${best.par} (${best.strokes.toFixed(1)} strokes)` : '';
+      let extras: string[] = [];
+      if (best && best.autoAssistSegments >= 2) extras.push('auto-assist lanes');
+      if (best && best.downhillMomentum - best.uphillResistance > 1) extras.push('hill boost');
+      const extrasText = extras.length > 0 ? ` • ${extras.join(', ')}` : '';
+      leftText = `Suggest Par — ${total} routes • ${bestPar}${extrasText}`;
+      const k = Math.min(9, total);
+      rightText = `Click or press 1..${k} to choose • Esc: Dismiss`;
+    } else if (polyTools.includes(this.selectedTool)) {
       const pts = this.polygonInProgress?.points || [];
       let metrics = '';
       if (pts.length >= 2) {
@@ -3223,7 +3758,7 @@ class LevelEditorImpl implements LevelEditor {
         metrics = `L=${len.toFixed(1)} px  θ=${ang.toFixed(1)}°  •  Vertices: ${n}`;
       }
       leftText = `${toolLabel}${metrics ? ' — ' + metrics : ''}`;
-      rightText = `Enter: Close  •  Esc: Cancel  •  Backspace: Undo  •  Shift: Angle Snap  •  Ctrl: Grid-only  •  Alt: Disable Guides • Toggle Join Bevel  •  Snap: Grid ${gridOn ? 'On' : 'Off'}, Guides ${guidesOn ? 'On' : 'Off'}`;
+      rightText = `Enter: Close  •  Esc: Cancel  •  Backspace: Undo  •  Shift: Angle Snap  •  Ctrl: Grid-only  •  Alt: Disable Guides  •  Alt+Click Vertex: Remove  •  Double‑click Edge: Insert  •  Toggle Join Bevel  •  Snap: Grid ${gridOn ? 'On' : 'Off'}, Guides ${guidesOn ? 'On' : 'Off'}`;
     } else if (this.selectedTool === 'measure') {
       if (this.measureStart && this.measureEnd) {
         const a = this.measureStart, b = this.measureEnd;
@@ -3246,6 +3781,7 @@ class LevelEditorImpl implements LevelEditor {
       const hasPolySel = this.selectedObjects.some(o => o.type === 'wallsPoly' || o.type === 'waterPoly' || o.type === 'sandPoly');
       const overlaySel = (this.selectedObjects.length === 1 && (this.selectedObjects[0] as any).type === 'overlay');
       const postSel = (this.selectedObjects.length === 1 && (this.selectedObjects[0] as any).type === 'post');
+      const oneWaySel = this.selectedObjects.some(o => o.type === 'oneWayWall');
       const hints: string[] = [
         'Arrows: Nudge',
         'Shift: Axis Lock',
@@ -3258,6 +3794,8 @@ class LevelEditorImpl implements LevelEditor {
         hints.push('=/−: Scale', ',/.: Rotate');
       } else if (postSel) {
         hints.push('Double‑click: Change Radius');
+      } else if (oneWaySel) {
+        hints.push('R: Cycle Gate Direction', 'Shift+R: Reverse Gate Direction');
       }
       rightText = hints.join('  •  ');
     } else if (this.selectedTool === 'post') {
@@ -3276,23 +3814,39 @@ class LevelEditorImpl implements LevelEditor {
       if (gOn) { px = Math.round(px / g) * g; py = Math.round(py / g) * g; }
       const radius = this.selectedTool === 'tee' ? 8 : 12;
       leftText = `${toolLabel} — Center=(${Math.round(px)}, ${Math.round(py)})  •  r=${radius}`;
-      rightText = `Click: Place  •  Ctrl: Grid‑only  •  Alt: Disable Guides`;
-    } else if (this.selectedTool === 'wall' || this.selectedTool === 'water' || this.selectedTool === 'sand' || this.selectedTool === 'bridge' || this.selectedTool === 'hill') {
+      rightText = `Click: Place  •  Ctrl: Grid-only  •  Alt: Disable Guides`;
+    } else if (this.selectedTool === 'wall' || this.selectedTool === 'oneWayWall' || this.selectedTool === 'water' || this.selectedTool === 'sand' || this.selectedTool === 'bridge' || this.selectedTool === 'hill') {
       // Rectangle drag tools
       if (this.isEditorDragging && this.editorDragTool === this.selectedTool && this.editorDragStart && this.editorDragCurrent) {
         const w = Math.abs(this.editorDragCurrent.x - this.editorDragStart.x);
         const h = Math.abs(this.editorDragCurrent.y - this.editorDragStart.y);
         leftText = `${toolLabel} — ${Math.round(w)}×${Math.round(h)}`;
       } else {
-        leftText = `${toolLabel} — Click‑drag to place`;
+        leftText = `${toolLabel} — Click-drag to place`;
+        if (this.selectedTool === 'oneWayWall') {
+          const desc = describeOneWayOrientation(this.currentOneWayOrientation);
+          leftText += `  •  ${desc}`;
+          try {
+            const gsAny = this.env?.getGlobalState?.() as any;
+            const count = Array.isArray(gsAny?.oneWayWalls) ? gsAny.oneWayWalls.length : 0;
+            leftText += `  •  Gates: ${count}`;
+          } catch {}
+        }
       }
       if (this.selectedTool === 'hill' && this.hillDirectionPicker && this.hillDirectionPicker.visible) {
         leftText += '  •  Pick Direction…';
       }
-      rightText = `Shift: Axis Lock  •  Ctrl: Grid‑only  •  Alt: Disable Guides`;
+      if (this.selectedTool === 'oneWayWall' && this.oneWayDirectionPicker && this.oneWayDirectionPicker.visible) {
+        leftText += '  •  Pick Direction…';
+      }
+      if (this.selectedTool === 'oneWayWall') {
+        rightText = `Shift: Axis Lock  •  Ctrl: Grid-only  •  Alt: Disable Guides  •  R: Cycle Direction  •  Shift+R: Reverse`;
+      } else {
+        rightText = `Shift: Axis Lock  •  Ctrl: Grid-only  •  Alt: Disable Guides`;
+      }
     } else if (this.selectedTool === 'decoration') {
       leftText = `${toolLabel} — 32×32  •  ${this.selectedDecoration}`;
-      rightText = `Click: Place  •  Ctrl: Grid‑only`;
+      rightText = `Click: Place  •  Ctrl: Grid-only`;
     } else {
       leftText = `${toolLabel}`;
       rightText = `Ctrl: Grid-only  •  Alt: Disable Guides  •  Snap: Grid ${gridOn ? 'On' : 'Off'}`;
@@ -3318,7 +3872,7 @@ class LevelEditorImpl implements LevelEditor {
     ctx.fillText(rightFitted, x + WIDTH - pad, y + barH / 2);
     
     // Route color legend (when Suggest Par candidates overlay is visible)
-    if (this.showParCandidates && this.parCandidates && this.parCandidates.length > 0) {
+    if (showingParOverlay && this.parCandidates) {
       const items = Math.min(5, this.parCandidates.length);
       // Measure legend total width (swatch + label per item + gaps)
       const labelFor = (i: number) => `#${i + 1}`;
@@ -3346,7 +3900,7 @@ class LevelEditorImpl implements LevelEditor {
       let lx = startX;
       ctx.textAlign = 'left';
       for (let i = 0; i < items; i++) {
-        const { color } = this.parCandidates[i];
+        const { color } = this.parCandidates![i];
         // swatch (rounded rect)
         ctx.fillStyle = color;
         const r = 2;
@@ -3378,11 +3932,46 @@ class LevelEditorImpl implements LevelEditor {
     if (env.isOverlayActive?.()) return;
     const p = env.worldFromEvent(e);
 
+    // If a context menu is open, prioritize handling its interactions before canvas logic
+    if (this.contextMenuVisible && this.contextMenuHotspots.length) {
+      const hit = this.contextMenuHotspots.find(hs => this.isPointWithinRect(p.x, p.y, hs.x, hs.y, hs.w, hs.h));
+      if (hit) {
+        // Only respond to primary-button clicks on enabled items
+        if (e.button === 0) {
+          e.preventDefault();
+          if (hit.enabled) {
+            this.handleContextMenuAction(hit.action, env);
+          }
+        }
+        return;
+      } else if (e.button === 0) {
+        // Primary click outside the menu closes it but allows the click to fall through
+        this.contextMenuVisible = false;
+        this.contextMenuItems = [];
+        this.contextMenuHotspots = [];
+        this.contextMenuHit = { kind: 'empty' };
+      }
+    }
+
     // Detect if click hits any UI menu/menuItem hotspot from last render
     const clickHitsMenu = this.uiHotspots.some(hs => (
       (hs.kind === 'menu' || hs.kind === 'menuItem') &&
       p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h
     ));
+
+    if (e.button === 2) {
+      e.preventDefault();
+      this.openEditorMenu = null;
+      const world = env.worldFromEvent(e);
+      this.contextMenuPosition = { x: world.x, y: world.y };
+      this.contextMenuHit = this.computeContextMenuHit(world.x, world.y, env);
+      this.contextMenuItems = this.buildContextMenuItems(env);
+      this.contextMenuVisible = this.contextMenuItems.some(item => item.kind === 'item');
+      return;
+    } else {
+      this.contextMenuVisible = false;
+      this.contextMenuHotspots = [];
+    }
     // Click-away: close any open menu when clicking outside of menu/menuItem hotspots
     if (this.openEditorMenu && !clickHitsMenu) {
       this.openEditorMenu = null;
@@ -3847,6 +4436,45 @@ class LevelEditorImpl implements LevelEditor {
       }
     }
 
+    // 2a) Handle one-way wall direction picker
+    if (this.oneWayDirectionPicker && this.oneWayDirectionPicker.visible) {
+      const picker = this.oneWayDirectionPicker;
+      const size = 80;
+      const x = picker.x - size / 2;
+      const y = picker.y - size / 2;
+
+      // Arrow centers must match render() positions
+      const mid = size / 2;
+      const pad = 14;
+      const options: Array<{ dir: OneWayOrientation; cx: number; cy: number }> = [
+        { dir: 'N', cx: x + mid, cy: y + pad },
+        { dir: 'S', cx: x + mid, cy: y + size - pad },
+        { dir: 'W', cx: x + pad, cy: y + mid },
+        { dir: 'E', cx: x + size - pad, cy: y + mid }
+      ];
+
+      // Click on an arrow to apply and close (box hit-test, consistent with hill picker)
+      const hitSize = 15;
+      for (const opt of options) {
+        if (
+          p.x >= opt.cx - hitSize / 2 && p.x <= opt.cx + hitSize / 2 &&
+          p.y >= opt.cy - hitSize / 2 && p.y <= opt.cy + hitSize / 2
+        ) {
+          e.preventDefault();
+          picker.selectedDir = opt.dir;
+          this.applyOneWayOrientation(env, picker.gateIndex, opt.dir);
+          this.oneWayDirectionPicker = null;
+          return;
+        }
+      }
+
+      // Click outside picker closes it without applying
+      if (!(p.x >= x && p.x <= x + size && p.y >= y && p.y <= y + size)) {
+        this.oneWayDirectionPicker = null;
+        return;
+      }
+    }
+
     // 2) UI hotspots (menus)
     for (const hs of this.uiHotspots) {
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) {
@@ -4003,24 +4631,8 @@ class LevelEditorImpl implements LevelEditor {
             } else if (item.action === 'delete') {
               void this.openDeletePicker();
             } else if (item.action === 'showHelp') {
-              // Help overlay: list of shortcuts and tool descriptions
               (async () => {
-                const items: Array<{ label: string; value: string }> = [
-                  { label: 'Global — Esc: Cancel current action; Enter: Confirm (varies by tool)', value: 'global' },
-                  { label: 'Selection — Arrows: Nudge • Shift: Axis Lock • Ctrl: Grid-only • Alt: Disable Guides', value: 'select' },
-                  { label: 'Selection — Marquee: Contain by default; hold Alt for Intersect', value: 'marquee' },
-                  { label: 'Grid/Rulers/Guides — View menu toggles; Ctrl forces grid-only during interactions', value: 'guides' },
-                  { label: 'Polygons — Click to add vertices • Enter/Click near start: Close • Backspace: Undo last', value: 'poly' },
-                  { label: 'Polygons — Shift: Angle Snap • Ctrl: Grid-only • Alt: Disable Guides; Vertex edit: Alt+Click removes (min 3) • Double‑click near edge inserts and starts drag', value: 'poly2' },
-                  { label: '45° Poly Tools — Segments constrained to 0/45/90; Ctrl: Free angle', value: 'poly45' },
-                  { label: 'Measure — Click-drag to measure • Enter: Pin • Esc: Cancel • Right-click: Clear • Double‑click: Clear Pinned', value: 'measure' },
-                  { label: 'Posts — Click to place • Double-click (Select): Change Radius', value: 'posts' },
-                  { label: 'Rect Tools — Click-drag to place walls/water/sand/bridge/hill • Shift: Axis Lock', value: 'rect' },
-                  { label: 'Overlay Screenshot — [ / ]: Opacity ±5% (Shift=±10%) • =/−: Scale • ,/.: Rotate • Select overlay to move/resize/rotate; Through‑click in View menu', value: 'overlay' },
-                  { label: 'Edit — Undo/Redo: Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y • Copy/Cut/Paste/Duplicate: Ctrl+C/X/V/D • Delete: Delete/Backspace', value: 'edit' },
-                  { label: 'Tool Info Bar — Bottom toolbar shows live metrics and shortcuts by tool', value: 'infobar' }
-                ];
-                try { await env.showList('Level Editor Help', items, 0); } catch {}
+                try { await this.openHelpOverlay(env); } catch {}
               })();
             } else if (item.action === 'undo') {
               if (this.canUndo()) this.performUndo();
@@ -4034,6 +4646,8 @@ class LevelEditorImpl implements LevelEditor {
               if (this.clipboard.length > 0) this.pasteObjects(this.lastMousePosition.x, this.lastMousePosition.y);
             } else if (item.action === 'duplicate') {
               if (this.selectedObjects.length > 0) this.duplicateSelectedObjects();
+            } else if (item.action === 'convertToPolygon') {
+              if (this.env) this.convertRectanglesToPolygons(this.env);
             } else if (item.action === 'chamfer') {
               void this.chamferBevelSelected();
             } else if (item.action === 'angledCorridor') {
@@ -4075,7 +4689,7 @@ class LevelEditorImpl implements LevelEditor {
 
     if (this.selectedTool !== 'select') {
       // Start rectangle placement for rect tools
-      if (inFairway && (this.selectedTool === 'wall' || this.selectedTool === 'bridge' || this.selectedTool === 'water' || this.selectedTool === 'sand' || this.selectedTool === 'hill')) {
+      if (inFairway && (this.selectedTool === 'wall' || this.selectedTool === 'oneWayWall' || this.selectedTool === 'bridge' || this.selectedTool === 'water' || this.selectedTool === 'sand' || this.selectedTool === 'hill')) {
         this.isEditorDragging = true;
         this.editorDragTool = this.selectedTool;
         this.editorDragStart = { x: px, y: py };
@@ -4084,8 +4698,7 @@ class LevelEditorImpl implements LevelEditor {
       }
       // Poly tools: click to start polygon, subsequent clicks add vertices, click-near-start or Enter to finish
       if (
-        this.selectedTool === 'wallsPoly' || this.selectedTool === 'waterPoly' || this.selectedTool === 'sandPoly' ||
-        this.selectedTool === 'walls45'  || this.selectedTool === 'water45'  || this.selectedTool === 'sand45'
+        this.selectedTool === 'wallsPoly' || this.selectedTool === 'waterPoly' || this.selectedTool === 'sandPoly'
       ) {
         if (!this.polygonInProgress) {
           // Start new polygon — include alignment guide snap if enabled (Ctrl=grid-only, Alt=disable guides)
@@ -4336,40 +4949,69 @@ class LevelEditorImpl implements LevelEditor {
       }
     }
 
-    // Hit-test objects for selection and drag-move
-    const hit = this.findObjectAtPoint(rx, ry, env);
-    // Quick edit: double-click a Post to open its radius picker for on-the-fly size change
-    if (this.selectedTool === 'select' && hit && (hit as any).type === 'post') {
-      const now = Date.now();
-      const isSecond = this.lastClickPos && (now - this.lastClickMs) < 300 && ((rx - this.lastClickPos.x) ** 2 + (ry - this.lastClickPos.y) ** 2) <= 36;
-      if (isSecond) {
-        const idx = (hit as any).index ?? -1;
-        const po: any = (hit as any).object;
-        if (idx >= 0 && po && typeof po.x === 'number' && typeof po.y === 'number') {
-          this.postRadiusPicker = {
-            x: po.x,
-            y: po.y,
-            visible: true,
-            selectedRadius: po.r || 12,
-            postIndex: idx
-          } as any;
-          // Reset double-click tracker to avoid triple processing
-          this.lastClickMs = 0; this.lastClickPos = null;
+    // Multi-selection: allow dragging from the group bounds even if no specific object is under cursor
+    if (this.selectedTool === 'select' && this.selectedObjects.length > 1 && !e.shiftKey && !e.altKey) {
+      const selBounds = this.selectionBoundsCache || this.getSelectionBounds();
+      if (selBounds) {
+        const withinBounds = rx >= selBounds.x && rx <= selBounds.x + selBounds.w && ry >= selBounds.y && ry <= selBounds.y + selBounds.h;
+        if (withinBounds) {
+          this.isSelectionDragging = false;
+          this.selectionBoxStart = null;
+          this.pushUndoSnapshot('Move selection');
+          this.isDragMoving = true;
+          this.dragMoveStart = { x: rx, y: ry };
+          this.dragMoveOffset = { x: 0, y: 0 };
           return;
         }
       }
-      this.lastClickMs = now; this.lastClickPos = { x: rx, y: ry };
+    }
+
+    // Hit-test objects for selection and drag-move
+    const hit = this.findObjectAtPoint(rx, ry, env);
+    const isLeftClick = e.button === 0;
+    // Quick edit: double-click a Post with left button to open its radius picker for on-the-fly size change
+    if (this.selectedTool === 'select' && hit && (hit as any).type === 'post') {
+      if (isLeftClick) {
+        const now = Date.now();
+        const isSecond = this.lastClickPos && (now - this.lastClickMs) < 300 && ((rx - this.lastClickPos.x) ** 2 + (ry - this.lastClickPos.y) ** 2) <= 36;
+        if (isSecond) {
+          const idx = (hit as any).index ?? -1;
+          const po: any = (hit as any).object;
+          if (idx >= 0 && po && typeof po.x === 'number' && typeof po.y === 'number') {
+            this.postRadiusPicker = {
+              x: po.x,
+              y: po.y,
+              visible: true,
+              selectedRadius: po.r || 12,
+              postIndex: idx
+            } as any;
+            // Reset double-click tracker to avoid triple processing
+            this.lastClickMs = 0; this.lastClickPos = null;
+            return;
+          }
+        }
+        this.lastClickMs = now; this.lastClickPos = { x: rx, y: ry };
+      } else {
+        // Non-left clicks should not trigger double-click detection
+        this.lastClickMs = 0;
+        this.lastClickPos = null;
+      }
     }
     if (this.selectedTool === 'select') {
       if (hit) {
         if (e.shiftKey) {
           // Toggle selection
-          const idx = this.selectedObjects.indexOf(hit);
+          const idx = this.selectedObjects.findIndex(o => this.isSameSelectable(o, hit));
           if (idx >= 0) this.selectedObjects.splice(idx, 1); else this.selectedObjects.push(hit);
         } else {
-          this.selectedObjects = [hit];
+          const alreadySelected = this.selectedObjects.some(o => this.isSameSelectable(o, hit));
+          if (!alreadySelected) {
+            this.selectedObjects = [hit];
+          }
         }
-        // Begin drag-move
+        // Begin drag-move (cancel marquee if it was pending)
+        this.isSelectionDragging = false;
+        this.selectionBoxStart = null;
         this.pushUndoSnapshot('Move selection');
         this.isDragMoving = true;
         this.dragMoveStart = { x: rx, y: ry };
@@ -4847,10 +5489,21 @@ class LevelEditorImpl implements LevelEditor {
       const sh = Math.max(1, Math.abs(this.editorDragCurrent.y - this.editorDragStart.y));
       this.pushUndoSnapshot(`Place ${this.editorDragTool}`);
       const gs = env.getGlobalState();
+      let pendingOneWayPrompt: { index: number; gate: OneWayWall } | null = null;
       if (this.editorDragTool === 'wall') {
         const o: any = { x: sx, y: sy, w: sw, h: sh, rot: 0 };
         (gs.walls as any[]).push(o);
         if (this.editorLevelData) (this.editorLevelData.walls as any[]).push(o);
+      } else if (this.editorDragTool === 'oneWayWall') {
+        const gate: any = { x: sx, y: sy, w: sw, h: sh, rot: 0, orientation: this.currentOneWayOrientation };
+        if (!Array.isArray(gs.oneWayWalls)) gs.oneWayWalls = [];
+        (gs.oneWayWalls as any[]).push(gate);
+        pendingOneWayPrompt = { index: (gs.oneWayWalls as any[]).length - 1, gate };
+        if (this.editorLevelData) {
+          if (!Array.isArray(this.editorLevelData.oneWayWalls)) this.editorLevelData.oneWayWalls = [];
+          (this.editorLevelData.oneWayWalls as any[]).push(gate);
+        }
+        try { env.showToast?.(`One-way Wall placed (#${(gs.oneWayWalls as any[]).length})`); } catch {}
       } else if (this.editorDragTool === 'bridge') {
         const o: any = { x: sx, y: sy, w: sw, h: sh, rot: 0 };
         (gs.bridges as any[]).push(o);
@@ -4880,6 +5533,9 @@ class LevelEditorImpl implements LevelEditor {
       // Clear transient guide visuals after placement
       this.liveGuides = [];
       this.liveGuideBubbles = [];
+      if (pendingOneWayPrompt) {
+        this.openOneWayDirectionPicker(pendingOneWayPrompt.index, pendingOneWayPrompt.gate as OneWayWall);
+      }
       return;
     }
 
@@ -4958,7 +5614,7 @@ class LevelEditorImpl implements LevelEditor {
             nx = clampX(snap(nx));
             ny = clampY(snap(ny));
             o.x = nx; o.y = ny;
-          } else if (t === 'wall' || t === 'water' || t === 'sand' || t === 'bridge' || t === 'hill' || t === 'decoration') {
+          } else if (t === 'wall' || t === 'oneWayWall' || t === 'water' || t === 'sand' || t === 'bridge' || t === 'hill' || t === 'decoration') {
             if (typeof o.x === 'number') o.x += dx;
             if (typeof o.y === 'number') o.y += dy;
           }
@@ -5165,6 +5821,14 @@ class LevelEditorImpl implements LevelEditor {
         if (this.isPointInObject(px, py, obj)) return obj;
       }
     }
+    // One-way walls (rendered above walls in canvas)
+    {
+      const arr = (gs.oneWayWalls as any[]) || [];
+      for (let i = arr.length - 1; i >= 0; i--) {
+        const obj: SelectableObject = { type: 'oneWayWall', object: arr[i], index: i } as any;
+        if (this.isPointInObject(px, py, obj)) return obj;
+      }
+    }
     // Walls
     {
       const arr = (gs.walls as any[]) || [];
@@ -5297,6 +5961,7 @@ class LevelEditorImpl implements LevelEditor {
       this.openEditorMenu = null;
       this.postRadiusPicker = null;
       this.hillDirectionPicker = null;
+      this.oneWayDirectionPicker = null;
       this.suggestedCupCandidates = null;
       this.showParCandidates = false;
       this.parCandidates = null;
@@ -5332,6 +5997,21 @@ class LevelEditorImpl implements LevelEditor {
         if (key === ',') { e.preventDefault(); this.overlayTransform.rotation -= (e.shiftKey ? Math.PI/12 : Math.PI/180); return; }
         if (key === '.') { e.preventDefault(); this.overlayTransform.rotation += (e.shiftKey ? Math.PI/12 : Math.PI/180); return; }
       }
+    }
+
+    // Arrow keys: nudge selection (Shift => larger step)
+    // One-way wall quick orientation: R to cycle (Shift+R to reverse). If picker is open, apply to gate and close.
+    if (this.selectedTool === 'oneWayWall' && key.toLowerCase() === 'r') {
+      e.preventDefault();
+      const step = e.shiftKey ? -1 : 1;
+      const newOri = cycleOneWayOrientation(this.currentOneWayOrientation, this.oneWayOrientationOrder, step);
+      this.currentOneWayOrientation = newOri;
+      if (this.oneWayDirectionPicker && this.oneWayDirectionPicker.visible) {
+        const idx = this.oneWayDirectionPicker.gateIndex;
+        this.applyOneWayOrientation(env, idx, newOri);
+        this.oneWayDirectionPicker = null;
+      }
+      return;
     }
 
     // Arrow keys: nudge selection (Shift => larger step)
@@ -5422,7 +6102,7 @@ class LevelEditorImpl implements LevelEditor {
 
     // Collect indices to delete per array type
     const del: Record<string, number[]> = {
-      wall: [], water: [], sand: [], bridge: [], hill: [], decoration: [], post: [],
+      wall: [], oneWayWall: [], water: [], sand: [], bridge: [], hill: [], decoration: [], post: [],
       wallsPoly: [], waterPoly: [], sandPoly: []
     } as any;
 
@@ -5440,6 +6120,7 @@ class LevelEditorImpl implements LevelEditor {
     };
 
     removeFrom(gs.walls as any[], del.wall);
+    removeFrom(gs.oneWayWalls as any[], del.oneWayWall ?? []);
     removeFrom(gs.polyWalls as any[], del.wallsPoly);
     removeFrom(gs.waters as any[], del.water);
     removeFrom(gs.watersPoly as any[], del.waterPoly);
@@ -5489,7 +6170,7 @@ class LevelEditorImpl implements LevelEditor {
       } else if (t === 'post') {
         const nx = clampX(o.x + dx), ny = clampY(o.y + dy);
         o.x = nx; o.y = ny;
-      } else if (t === 'wall' || t === 'water' || t === 'sand' || t === 'bridge' || t === 'hill' || t === 'decoration') {
+      } else if (t === 'wall' || t === 'oneWayWall' || t === 'water' || t === 'sand' || t === 'bridge' || t === 'hill' || t === 'decoration') {
         if (typeof o.x === 'number') o.x = clampX(o.x + dx);
         if (typeof o.y === 'number') o.y = clampY(o.y + dy);
       }
@@ -5526,6 +6207,7 @@ class LevelEditorImpl implements LevelEditor {
 
     // Arrays (deep copy)
     this.editorLevelData.walls = JSON.parse(JSON.stringify(gs.walls ?? []));
+    this.editorLevelData.oneWayWalls = JSON.parse(JSON.stringify(gs.oneWayWalls ?? []));
     this.editorLevelData.wallsPoly = JSON.parse(JSON.stringify(gs.polyWalls ?? []));
     this.editorLevelData.posts = JSON.parse(JSON.stringify(gs.posts ?? []));
     this.editorLevelData.bridges = JSON.parse(JSON.stringify(gs.bridges ?? []));
@@ -5678,7 +6360,7 @@ class LevelEditorImpl implements LevelEditor {
     const o: any = obj.object as any;
     const rot = typeof o?.rot === 'number' ? o.rot : 0;
     // Only rect-like types support rotation; polygons and circles are handled separately
-    const rotatable = (t === 'wall' || t === 'water' || t === 'sand' || t === 'bridge' || t === 'hill' || t === 'decoration');
+    const rotatable = (t === 'wall' || t === 'oneWayWall' || t === 'water' || t === 'sand' || t === 'bridge' || t === 'hill' || t === 'decoration');
     if (!rot || !rotatable) {
       draw();
       return;
@@ -5742,6 +6424,7 @@ class LevelEditorImpl implements LevelEditor {
         height: this.editorLevelData.canvas?.height ?? globalState.HEIGHT
       },
       walls: this.editorLevelData.walls ?? [],
+      oneWayWalls: this.editorLevelData.oneWayWalls ?? [],
       sands: this.editorLevelData.sand ?? [],
       sandsPoly: this.editorLevelData.sandPoly ?? [],
       waters: this.editorLevelData.water ?? [],
@@ -6460,6 +7143,383 @@ class LevelEditorImpl implements LevelEditor {
   getSelectedTool(): EditorTool { return this.selectedTool; }
   setSelectedTool(t: EditorTool): void { this.selectedTool = t; }
   getUiHotspots(): EditorHotspot[] { return this.uiHotspots; }
+  private computeContextMenuHit(px: number, py: number, env: EditorEnv): { kind: 'object' | 'vertex' | 'edge' | 'empty'; object?: SelectableObject | null; vertexIndex?: number; edgeIndex?: number; point?: { x: number; y: number } } {
+    const gsHit = this.findObjectAtPoint(px, py, env);
+    if (this.selectedTool === 'select') {
+      const vertexHit = this.findPolygonVertexAtPoint(px, py, env);
+      if (vertexHit) return { kind: 'vertex', object: vertexHit.obj, vertexIndex: vertexHit.vertexIndex };
+      const edgeHit = this.findPolygonEdgeNearPoint(px, py, env);
+      if (edgeHit) return { kind: 'edge', object: edgeHit.obj, edgeIndex: edgeHit.edgeIndex, point: edgeHit.point };
+    }
+    if (gsHit) return { kind: 'object', object: gsHit };
+    return { kind: 'empty' };
+  }
+
+  private buildContextMenuItems(env: EditorEnv): EditorContextMenuItem[] {
+    const items: EditorContextMenuItem[] = [];
+    const hasSelection = this.selectedObjects.length > 0;
+    const clipboardHasData = this.clipboard.length > 0;
+    const hit = this.contextMenuHit;
+    const tool = this.selectedTool;
+    const polygonHit = (hit.object && (hit.object.type === 'wallsPoly' || hit.object.type === 'waterPoly' || hit.object.type === 'sandPoly')) ? hit.object : undefined;
+    const primaryPolySelection = this.selectedObjects.find(o => o.type === 'wallsPoly' || o.type === 'waterPoly' || o.type === 'sandPoly');
+    const polygonToolActive = tool === 'wallsPoly' || tool === 'waterPoly' || tool === 'sandPoly';
+    const polygonInProgress = !!this.polygonInProgress;
+
+    const addItem = (action: ContextMenuAction, label: string, enabled = true, checked = false) => {
+      items.push({ kind: 'item', action, label, enabled, checked });
+    };
+    const addSeparator = () => {
+      if (items.length && items[items.length - 1].kind !== 'separator') {
+        items.push({ kind: 'separator' });
+      }
+    };
+
+    addItem('copy', 'Copy', hasSelection);
+    addItem('cut', 'Cut', hasSelection);
+    addItem('paste', 'Paste', clipboardHasData);
+    addItem('delete', 'Delete', hasSelection);
+    addItem('duplicate', 'Duplicate', hasSelection);
+
+    const rectSelection = this.selectedObjects.filter(o => o.type === 'wall' || o.type === 'oneWayWall' || o.type === 'water' || o.type === 'sand');
+    const rectFromHit = hit.kind === 'object' && hit.object && (hit.object.type === 'wall' || hit.object.type === 'oneWayWall' || hit.object.type === 'water' || hit.object.type === 'sand') ? hit.object : null;
+    if (rectFromHit || rectSelection.length > 0) {
+      addSeparator();
+      const count = rectSelection.length > 0 ? rectSelection.length : (rectFromHit ? 1 : 0);
+      const label = count <= 1 ? 'Convert to Polygon' : `Convert ${count} Rectangles to Polygons`;
+      addItem('convertToPolygon', label, true);
+    }
+
+    const showPolygonSection = !!polygonHit || !!primaryPolySelection || hit.kind === 'vertex' || hit.kind === 'edge';
+    if (showPolygonSection) {
+      addSeparator();
+      const canAddVertex = !!polygonHit || !!primaryPolySelection;
+      const canRemoveVertex = hit.kind === 'vertex' && this.canRemoveVertex(hit.object as any);
+      addItem('polygonAddVertex', 'Add Vertex Here', canAddVertex);
+      addItem('polygonRemoveVertex', 'Remove Vertex', canRemoveVertex);
+    }
+
+    if (hit.kind === 'object' && hit.object && hit.object.type === 'post') {
+      addSeparator();
+      addItem('postRadius', 'Adjust Post Radius…', true);
+    }
+
+    if (hit.kind === 'object' && hit.object && hit.object.type === 'hill') {
+      addSeparator();
+      addItem('hillDirection', 'Adjust Hill Direction…', true);
+    }
+
+    if (hit.kind === 'object' && hit.object && hit.object.type === 'oneWayWall') {
+      addSeparator();
+      addItem('oneWayDirection', 'Adjust Gate Direction…', true);
+    }
+
+    addSeparator();
+    addItem('toggleGrid', `Grid ${this.showGrid ? 'On' : 'Off'}`, true, this.showGrid);
+    addItem('toggleAlignmentGuides', `Alignment Guides ${this.showAlignmentGuides ? 'On' : 'Off'}`, true, this.showAlignmentGuides);
+    addItem('toggleGuideDetails', `Guide Details ${this.showGuideDetails ? 'On' : 'Off'}`, this.showAlignmentGuides, this.showGuideDetails);
+    addItem('toggleRulers', `Rulers ${this.showRulers ? 'On' : 'Off'}`, true, this.showRulers);
+    addItem('toggleSlopeArrows', `Slope Arrows ${this.showSlopeArrows ? 'On' : 'Off'}`, true, this.showSlopeArrows);
+    addItem('toggleToolInfoBar', `Tool Info Bar ${this.showToolInfoBar ? 'On' : 'Off'}`, true, this.showToolInfoBar);
+    addItem('togglePreviewFill', `Preview Fill On Close ${this.previewFillOnClose ? 'On' : 'Off'}`, true, this.previewFillOnClose);
+    addItem(
+      'togglePreviewDashed',
+      `Dashed Next Segment ${this.previewDashedNextSegment ? 'On' : 'Off'}`,
+      polygonToolActive || polygonInProgress || !!primaryPolySelection,
+      this.previewDashedNextSegment
+    );
+
+    if (items.length && items[0].kind === 'separator') items.shift();
+    return items;
+  }
+
+  private canRemoveVertex(obj: SelectableObject | null | undefined): boolean {
+    if (!obj) return false;
+    if (obj.type !== 'wallsPoly' && obj.type !== 'waterPoly' && obj.type !== 'sandPoly') return false;
+    const poly: any = obj.object as any;
+    if (!poly || !Array.isArray(poly.points)) return false;
+    return poly.points.length / 2 > 3;
+  }
+
+  private renderContextMenu(ctx: CanvasRenderingContext2D): void {
+    const menuX = this.contextMenuPosition.x;
+    const menuY = this.contextMenuPosition.y;
+    const paddingX = 14;
+    const itemHeight = 22;
+    const separatorHeight = 8;
+    const maxLabelWidth = this.contextMenuItems.reduce((w, item) => {
+      if (item.kind === 'item') {
+        ctx.font = '14px system-ui, sans-serif';
+        const width = ctx.measureText(item.label).width;
+        return Math.max(w, width);
+      }
+      return w;
+    }, 0);
+    const menuWidth = Math.max(180, maxLabelWidth + paddingX * 2);
+    let menuHeight = 0;
+    for (const item of this.contextMenuItems) {
+      menuHeight += item.kind === 'separator' ? separatorHeight : itemHeight;
+    }
+
+    ctx.save();
+    const bgX = Math.min(menuX, ctx.canvas.width - menuWidth - 4);
+    const bgY = Math.min(menuY, ctx.canvas.height - menuHeight - 4);
+    ctx.fillStyle = 'rgba(0,0,0,0.85)';
+    ctx.fillRect(bgX, bgY, menuWidth, menuHeight);
+    ctx.strokeStyle = '#cfd2cf';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bgX + 0.5, bgY + 0.5, menuWidth - 1, menuHeight - 1);
+
+    this.contextMenuHotspots = [];
+    let cy = bgY;
+    for (const item of this.contextMenuItems) {
+      if (item.kind === 'separator') {
+        cy += separatorHeight;
+        ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+        ctx.beginPath();
+        ctx.moveTo(bgX + paddingX * 0.5, cy - separatorHeight / 2);
+        ctx.lineTo(bgX + menuWidth - paddingX * 0.5, cy - separatorHeight / 2);
+        ctx.stroke();
+        continue;
+      }
+      const enabled = item.enabled !== false;
+      const hover = enabled && this.isPointWithinRect(this.lastMousePosition.x, this.lastMousePosition.y, bgX, cy, menuWidth, itemHeight);
+      ctx.fillStyle = hover ? 'rgba(100,150,200,0.35)' : 'rgba(255,255,255,0.03)';
+      ctx.fillRect(bgX + 1, cy, menuWidth - 2, itemHeight);
+      ctx.font = '14px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = enabled ? '#ffffff' : 'rgba(255,255,255,0.45)';
+      ctx.fillText(item.label, bgX + paddingX, cy + itemHeight / 2);
+      if (item.checked) {
+        ctx.fillStyle = enabled ? '#64b5f6' : 'rgba(100,150,200,0.4)';
+        ctx.beginPath();
+        ctx.arc(bgX + paddingX - 8, cy + itemHeight / 2, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      this.contextMenuHotspots.push({ action: item.action, x: bgX, y: cy, w: menuWidth, h: itemHeight, enabled });
+      cy += itemHeight;
+    }
+    ctx.restore();
+  }
+
+  private handleContextMenuAction(action: ContextMenuAction, env: EditorEnv): void {
+    switch (action) {
+      case 'copy':
+        if (this.selectedObjects.length > 0) this.copySelectedObjects();
+        break;
+      case 'cut':
+        if (this.selectedObjects.length > 0) this.cutSelectedObjects();
+        break;
+      case 'paste':
+        if (this.clipboard.length > 0) this.pasteObjects(this.lastMousePosition.x, this.lastMousePosition.y);
+        break;
+      case 'delete':
+        if (this.selectedObjects.length > 0) {
+          this.pushUndoSnapshot(`Delete ${this.selectedObjects.length} object(s)`);
+          this.deleteSelectedObjects();
+        }
+        break;
+      case 'duplicate':
+        if (this.selectedObjects.length > 0) this.duplicateSelectedObjects();
+        break;
+      case 'convertToPolygon': {
+        const target = (this.contextMenuHit.kind === 'object' && this.contextMenuHit.object && (this.contextMenuHit.object.type === 'wall' || this.contextMenuHit.object.type === 'water' || this.contextMenuHit.object.type === 'sand'))
+          ? this.contextMenuHit.object
+          : null;
+        this.convertRectanglesToPolygons(env, target);
+        break;
+      }
+      case 'polygonAddVertex':
+        this.addPolygonVertexFromContext(env);
+        break;
+      case 'polygonRemoveVertex':
+        this.removePolygonVertexFromContext(env);
+        break;
+      case 'postRadius':
+        this.openPostRadiusFromContext(env);
+        break;
+      case 'hillDirection':
+        this.openHillDirectionFromContext(env);
+        break;
+      case 'oneWayDirection':
+        this.openOneWayDirectionFromContext(env);
+        break;
+      case 'toggleGrid':
+        try {
+          const newShow = !env.getShowGrid();
+          env.setShowGrid?.(newShow);
+          this.showGrid = newShow;
+          env.showToast?.(`Grid ${newShow ? 'ON' : 'OFF'}`);
+        } catch {}
+        break;
+      case 'toggleAlignmentGuides':
+        this.showAlignmentGuides = !this.showAlignmentGuides;
+        env.showToast?.(`Alignment Guides ${this.showAlignmentGuides ? 'ON' : 'OFF'}`);
+        break;
+      case 'toggleGuideDetails':
+        if (this.showAlignmentGuides) {
+          this.showGuideDetails = !this.showGuideDetails;
+          env.showToast?.(`Guide Details ${this.showGuideDetails ? 'ON' : 'OFF'}`);
+        }
+        break;
+      case 'toggleRulers':
+        this.showRulers = !this.showRulers;
+        env.showToast?.(`Rulers ${this.showRulers ? 'ON' : 'OFF'}`);
+        break;
+      case 'toggleSlopeArrows':
+        this.showSlopeArrows = !this.showSlopeArrows;
+        env.showToast?.(`Slope Arrows ${this.showSlopeArrows ? 'ON' : 'OFF'}`);
+        break;
+      case 'toggleToolInfoBar':
+        this.showToolInfoBar = !this.showToolInfoBar;
+        env.showToast?.(`Tool Info Bar ${this.showToolInfoBar ? 'ON' : 'OFF'}`);
+        break;
+      case 'togglePreviewFill':
+        this.previewFillOnClose = !this.previewFillOnClose;
+        env.showToast?.(`Preview Fill On Close ${this.previewFillOnClose ? 'ON' : 'OFF'}`);
+        break;
+      case 'togglePreviewDashed':
+        this.previewDashedNextSegment = !this.previewDashedNextSegment;
+        env.showToast?.(`Dashed Next Segment ${this.previewDashedNextSegment ? 'ON' : 'OFF'}`);
+        break;
+    }
+    this.contextMenuVisible = false;
+    this.contextMenuHotspots = [];
+    this.contextMenuItems = [];
+    this.contextMenuHit = { kind: 'empty' };
+  }
+
+  private addPolygonVertexFromContext(env: EditorEnv): void {
+    const hit = this.contextMenuHit;
+    if (!hit) return;
+    const obj = (hit.object ?? this.selectedObjects[0]) as SelectableObject | undefined;
+    if (!obj || (obj.type !== 'wallsPoly' && obj.type !== 'waterPoly' && obj.type !== 'sandPoly')) return;
+    const poly: any = obj.object as any;
+    if (!Array.isArray(poly.points)) return;
+    const pts: number[] = poly.points;
+    let insertX = this.contextMenuPosition.x;
+    let insertY = this.contextMenuPosition.y;
+    if (hit.kind === 'edge' && hit.point) {
+      insertX = hit.point.x; insertY = hit.point.y;
+    }
+    const allowGuides = this.showAlignmentGuides;
+    if (allowGuides) {
+      const ag = this.computeAlignmentSnap(insertX, insertY, env);
+      insertX = ag.x; insertY = ag.y; this.liveGuides = ag.guides;
+    }
+    const bestIndex = this.findClosestInsertionIndex(pts, insertX, insertY);
+    this.pushUndoSnapshot('Add polygon vertex');
+    pts.splice(bestIndex * 2, 0, insertX, insertY);
+    this.syncEditorDataFromGlobals(env);
+    env.showToast?.('Vertex added');
+  }
+
+  private removePolygonVertexFromContext(env: EditorEnv): void {
+    const hit = this.contextMenuHit;
+    if (!hit || hit.kind !== 'vertex' || hit.vertexIndex === undefined) return;
+    const obj = hit.object as SelectableObject | undefined;
+    if (!obj || !this.canRemoveVertex(obj)) return;
+    const poly: any = obj.object as any;
+    this.pushUndoSnapshot('Remove polygon vertex');
+    poly.points.splice(hit.vertexIndex * 2, 2);
+    this.selectedObjects = [obj];
+    this.liveGuides = [];
+    this.liveGuideBubbles = [];
+    this.syncEditorDataFromGlobals(env);
+    env.showToast?.('Vertex removed');
+  }
+
+  private openPostRadiusFromContext(env: EditorEnv): void {
+    const hit = this.contextMenuHit;
+    if (!hit || hit.kind !== 'object' || !hit.object || hit.object.type !== 'post') return;
+    const post: any = hit.object.object;
+    this.postRadiusPicker = {
+      x: post.x,
+      y: post.y,
+      visible: true,
+      selectedRadius: post.r || 12,
+      postIndex: (hit.object as any).index ?? 0
+    } as any;
+  }
+
+  private openHillDirectionFromContext(env: EditorEnv): void {
+    const hit = this.contextMenuHit;
+    if (!hit || hit.kind !== 'object' || !hit.object || hit.object.type !== 'hill') return;
+    const hill: any = hit.object.object;
+    const cx = hill.x + hill.w / 2;
+    const cy = hill.y + hill.h / 2;
+    this.hillDirectionPicker = { x: cx, y: cy, visible: true, selectedDir: hill.dir || 'N' } as any;
+  }
+
+  private openOneWayDirectionFromContext(env: EditorEnv): void {
+    const hit = this.contextMenuHit;
+    if (!hit || hit.kind !== 'object' || !hit.object || hit.object.type !== 'oneWayWall') return;
+    const gate = hit.object.object as OneWayWall;
+    const idx = hit.object.index ?? -1;
+    if (idx < 0) return;
+    this.openOneWayDirectionPicker(idx, gate);
+  }
+
+  private applyOneWayOrientation(env: EditorEnv, index: number, orientation: OneWayOrientation): void {
+    const gs = env.getGlobalState();
+    if (!Array.isArray(gs.oneWayWalls) || index < 0 || index >= gs.oneWayWalls.length) return;
+    gs.oneWayWalls[index].orientation = orientation;
+    if (Array.isArray(this.editorLevelData?.oneWayWalls) && index < this.editorLevelData.oneWayWalls.length) {
+      this.editorLevelData.oneWayWalls[index].orientation = orientation;
+    }
+    this.currentOneWayOrientation = orientation;
+    env.setGlobalState(gs);
+    // Keep editor data in sync to avoid any transient render mismatch
+    this.syncEditorDataFromGlobals(env);
+    try { env.showToast(`One-way direction set to ${orientation}`); } catch {}
+  }
+
+  private openOneWayDirectionPicker(index: number, gate: OneWayWall): void {
+    if (!gate) return;
+    const cx = gate.x + gate.w / 2;
+    const cy = gate.y + gate.h / 2;
+    const orientation = gate.orientation && this.oneWayOrientationOrder.includes(gate.orientation)
+      ? gate.orientation
+      : this.currentOneWayOrientation;
+    this.oneWayDirectionPicker = { x: cx, y: cy, visible: true, selectedDir: orientation, gateIndex: index } as any;
+    try {
+      const count = Array.isArray(this.env?.getGlobalState()?.oneWayWalls) ? this.env.getGlobalState().oneWayWalls.length : 0;
+      this.env?.showToast?.(`One-way Direction Picker opened for gate #${index + 1} (total: ${count})`);
+    } catch {}
+  }
+
+  private findClosestInsertionIndex(points: number[], x: number, y: number): number {
+    const n = Math.floor(points.length / 2);
+    if (n === 0) return 0;
+    let bestIndex = 0;
+    let bestDist = Infinity;
+    const projectDist = (ax: number, ay: number, bx: number, by: number, px: number, py: number) => {
+      const abx = bx - ax, aby = by - ay;
+      const apx = px - ax, apy = py - ay;
+      const ab2 = abx * abx + aby * aby || 1e-6;
+      let t = (apx * abx + apy * aby) / ab2; t = Math.max(0, Math.min(1, t));
+      const qx = ax + abx * t;
+      const qy = ay + aby * t;
+      return Math.hypot(px - qx, py - qy);
+    };
+    for (let i = 0; i < n; i++) {
+      const ax = points[i * 2];
+      const ay = points[i * 2 + 1];
+      const bx = points[((i + 1) % n) * 2];
+      const by = points[((i + 1) % n) * 2 + 1];
+      const d = projectDist(ax, ay, bx, by, x, y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIndex = i + 1;
+      }
+    }
+    return bestIndex;
+  }
+
+  private isPointWithinRect(px: number, py: number, x: number, y: number, w: number, h: number): boolean {
+    return px >= x && px <= x + w && py >= y && py <= y + h;
+  }
 
 }
 

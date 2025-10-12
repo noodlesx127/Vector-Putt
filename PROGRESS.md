@@ -7,6 +7,20 @@ This file tracks current focus, next steps, decisions, and planned work. Complet
 - Play Area Visual Refresh (render-only plan)
 - Leaderboards (levels and courses) planning and wiring
 
+## Progress (2025-09-27)
+- **Play Area Visual Refresh**: added inset inner shadows for large sand polygons in both runtime rendering and editor preview so polygonal traps match the recessed styling of rectangle sand traps. (`src/main.ts`, `src/editor/levelEditor.ts`)
+- **Level Editor — One-way Walls Tooling**: added a dedicated `oneWayWall` tool with runtime-parity rendering, drag placement, selection, undo/redo, clipboard support, and directional arrows. Context menu and keyboard shortcuts (`R` / `Shift+R`) now cycle gate orientation, and the Tool Info Bar surfaces the active orientation hint. (`src/editor/levelEditor.ts`)
+ - **Fix — One-way Wall direction picker**: clicking the arrows inside the picker did nothing, leaving the picker stuck and blocking interactions. Implemented explicit hit-testing and apply-on-click in `handleMouseDown()`, outside-click to close, `Esc` to close, and `R`/`Shift+R` to cycle/apply when the picker is open. (`src/editor/levelEditor.ts`)
+
+## Progress (2025-09-26)
+- **Level Editor**: implemented context-sensitive right-click menu with clipboard operations (Copy, Cut, Paste, Delete, Duplicate), tool-specific actions (Add/Remove Vertex for polygons, Adjust Post Radius, Adjust Hill Direction), and quick toggles for editor options (Grid On/Off, Alignment Guides, Guide Details, Rulers, Slope Arrows, Tool Info Bar, Preview Fill, Dashed Next Segment). Menu items appear conditionally based on selection, tool, and cursor position; integrates with existing editor state, hit-testing, and undo system. (`src/editor/levelEditor.ts`)
+- **Diagonal Geometry Tools**: streamlined 45° snapping to use Shift modifier on existing polygon tools (wallsPoly/waterPoly/sandPoly) instead of dedicated tools, removing redundancy and simplifying the Objects/Tools menus. (`src/editor/levelEditor.ts`, `TODO.md`)
+- **Rect → Polygon Conversion**: added Tools → "Convert Rectangles to Polygons" action and matching context-menu item so wall/water/sand rectangles can instantly become polygon variants while preserving rotation. Conversion respects undo/redo, reselects new polys, and removes the original rectangles from both editor state and backend payload. (`src/editor/levelEditor.ts`)
+- **Game Settings**: added adjustable Ball Radius slider (6–16 px) alongside existing physics tuning; changes preview immediately in-editor, persist to Firebase, and support Defaults/Previous restores. (`src/main.ts`, `src/firebase/database.ts`)
+- **Suggest Par**: expanded alternate-route sampling to cover distinct tee exits, tightened duplicate filtering, and improved branch seeding so route overlays emphasize unique viable paths instead of overlapping variants. (`src/editor/levelHeuristics.ts`)
+- **Runtime Decorations**: aligned runtime flower rendering with the editor so single decorations persist from JSON and display correctly during gameplay. (`src/main.ts`)
+- **Summary UI**: adjusted level summary metadata spacing so the `Par` line no longer overlaps the results panel by dynamically shifting the content block below the metadata stack. (`src/main.ts`)
+
 ## Cross‑cutting — Obstacles Integration Policy (2025-09-22)
 
 - When introducing any new obstacle type, it must be:
@@ -48,6 +62,11 @@ This file tracks current focus, next steps, decisions, and planned work. Complet
   - Added `renderParCandidatesSummary()` in `src/editor/levelEditor.ts` to draw a top-right popup listing each route number, color, strokes, and suggested par.
   - Ambiguity policy: if top routes have equal par or near-equal strokes, prompt via `EditorEnv.showList()` while keeping overlay active; otherwise confirm best route with summary visible.
   - Interactions: click near a colored route or press `1..K` to select; Esc dismisses overlay. Visual Path Preview (`P`) remains available but is hidden while the multi-route overlay is active.
+  - Info Bar cleanup while Suggest Par overlay is visible: bottom panel now focuses on route picking hints plus highlights downhill auto-assist lanes when detected.
+  - [x] Hill-aware route diversity
+    - `suggestParK()` now tracks downhill momentum, uphill drag, and auto-assist segments per path; filters duplicates that differ only cosmetically while keeping hill-boost variants.
+    - Added edge-ban perturbations to explore corridors that share nodes but diverge via angled turns, improving coverage of upper/top lanes.
+    - Stroke estimation now applies downhill bonuses and auto-assist discounts when hills and angled corridors would carry the ball without additional strokes.
 
 Notes
 - Coefficients wired from Admin → Game Settings: Baseline Shot px, Turn Penalty, Hill Bump, Bank Weight, Friction K, Sand Multiplier.
@@ -93,6 +112,7 @@ unCourse('devCourse'); confirm steady 60 FPS after render updates.
   - Canonical render order implemented across runtime and editor: walls/posts before bridges and hills; editor decorations moved before walls to match runtime. Editor gained View → "Slope Arrows" toggle; arrows skip rendering under walls/posts/water.
   - Docs updated: `Design_Doc.md`, `docs/PALETTE.md`, and `TODO.md` aligned with stroke-first terrains and canonical order.
   - Admin → Game Settings: added Ball Friction (K) control; added Defaults and Previous buttons with confirmation prompts for safe revert.
+- Summary screens refreshed: logic distinguishes Course vs Level completions, new navigation buttons (Restart, Main Menu, contextual back), embedded leaderboards, and updated panel styling per UI guidelines.
 
  - Next
   - Visual snapshot tests (adjacent terrain seams, long wall chains, hills both directions) — deferred for now per request.
@@ -299,16 +319,17 @@ A tracing aid for the Level Editor that lets you place a level screenshot over t
   - [x] Exclude overlay from all saves/exports/thumbnails and gameplay; keep as editor‑session state only
   - [ ] Tests: transform math and hit‑testing; menu enable/disable; performance with large images
 
-Progress (2025-09-20):
+## Progress (2025-09-20)
 - Implemented Phase 1 of Overlay Screenshot in the editor preview (`src/editor/levelEditor.ts`): session state (image + transform), Tools → Overlay Screenshot… file picker, View options (Show/Hide, Opacity +/-, Z‑Order Above/Below, Lock, Snap to Grid, Fit to Fairway, Reset Transform, Transform Mode → Move), render pass below or above geometry, and keyboard controls for opacity/nudge/scale/rotate.
 
-Phase 2 (2025-09-20):
+### Phase 2 (2025-09-20)
 - Added View actions: Fit to Canvas, Preserve Aspect, Flip Horizontal/Vertical, Through‑click (when Above), Calibrate Scale…, and Transform Modes → Resize/Rotate.
 - Implemented overlay interactions:
   - Drag‑move inside overlay (Move mode), grid‑snap aware.
   - Resize from all corners and edges with axis constraints and optional Preserve Aspect.
   - Rotate from top‑mid rotation handle with Shift=15° snap.
-- ## Level Editor — Bottom Info Toolbar (Plan, 2025-09-21)
+-
+## Level Editor — Bottom Info Toolbar (Plan, 2025-09-21)
 
 Goal: Replace or relocate floating, in-canvas info bubbles (e.g., during `wallsPoly` drafting) with a persistent bottom information toolbar so hints, measurements, and tool details are visible without obstructing drawing.
 
@@ -367,7 +388,6 @@ Refactor (2025-09-21):
 - **Physics & Interactions (Phase 2 features)**
   - [x] Hills: bidirectional push — hills now apply constant downhill acceleration so going uphill resists and slows the ball; going downhill accelerates as expected. (`src/main.ts`)
   - [x] Hills visual arrows: render as an overlay above geometry and add dark outline + white pass for strong contrast, matching editor display. (`src/main.ts`)
-{{ ... }}
   - [ ] Boosters/Accelerators (impulse)
   - [ ] Tunnels/Teleporters (enter/exit mapping)
 
@@ -423,3 +443,5 @@ All completed; see `COMPLETED.md` for the full list of milestones and details.
   - Hole-in-One Compilation: https://www.youtube.com/watch?v=4_I6pN-SNiQ
   - Full Playthrough: https://www.youtube.com/watch?v=kMB2YdKYy7c
  - Reference screenshots directory: `level_screenshots/` (captures from original game; use for ideas, layouts, and obstacle styles)
+
+

@@ -80,20 +80,23 @@ function drawEditorOneWayArrow(ctx: CanvasRenderingContext2D, gate: OneWayWall):
   const dir = ONE_WAY_VECTORS[ori];
   const cx = gate.x + gate.w / 2;
   const cy = gate.y + gate.h / 2;
-  const isEW = (ori === 'E' || ori === 'W');
-  const span = Math.max(0, isEW ? gate.w : gate.h);
-  const thickness = Math.max(1, isEW ? gate.h : gate.w);
+  const axisIsX = gate.w >= gate.h;
+  const span = Math.max(0, axisIsX ? gate.w : gate.h);
+  const thickness = Math.max(1, axisIsX ? gate.h : gate.w);
 
   const glyphLen = Math.max(10, Math.min(16, thickness * 0.9));
   const shaft = Math.max(3, thickness * 0.35);
-  const step = Math.max(glyphLen + 8, thickness * 0.9);
-  const count = Math.max(1, Math.min(7, Math.floor((span - 12) / step)));
+  const minGap = Math.max(8, Math.min(18, thickness * 0.8));
+  const step = glyphLen + minGap;
+  let count = Math.floor((span - glyphLen) / step) + 1;
+  if (span >= glyphLen * 2 + minGap && count < 2) count = 2;
+  count = Math.max(1, Math.min(9, count));
   const start = -((count - 1) * step) / 2;
 
   for (let i = 0; i < count; i++) {
     const offset = start + i * step;
     ctx.save();
-    ctx.translate(cx + dir.x * offset, cy + dir.y * offset);
+    ctx.translate(axisIsX ? (cx + offset) : cx, axisIsX ? cy : (cy + offset));
     ctx.rotate(Math.atan2(dir.y, dir.x));
 
     ctx.fillStyle = 'rgba(0,0,0,0.25)';

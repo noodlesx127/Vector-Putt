@@ -1,6 +1,7 @@
 import CHANGELOG_RAW from '../CHANGELOG.md?raw';
-import firebaseManager, { firebaseLeaderboardStore } from './firebase';
+import firebaseManager, { firebaseLeaderboardStore, initAuth, getCurrentUserId } from './firebase';
 import type { LeaderboardEntry, LeaderboardSettings, LeaderboardBoard } from './firebase/FirebaseLeaderboardStore';
+import { exposeAdminCleanupIfAuthorized } from './firebase/AdminCleanup';
 import { levelEditor } from './editor/levelEditor';
 import { computePolysFromThresholds, buildDefaultThresholds, importLevelFromAnnotations, AnnotationData, AnnotationOptions, findAnnotationAtPoint } from './editor/importScreenshot';
 
@@ -60,23 +61,18 @@ async function ensureUserSyncedWithFirebase(): Promise<void> {
     const all = firebaseManager.users.getAll();
     const match = all.find((u: any) => (u.name || '').toLowerCase() === name.toLowerCase());
     if (match) {
-    // Elevate 'admin' name if needed
-    if (name.toLowerCase() === 'admin' && match.role !== 'admin') {
-      try { await firebaseManager.users.toggleRole(match.id); match.role = 'admin'; } catch {}
-    }
-
-    const oldUserId = userProfile.id;
-    userProfile.role = match.role as any;
-    userProfile.id = match.id;
-    saveUserProfile();
+      userProfile.role = match.role as any;
+      userProfile.id = match.id;
+      saveUserProfile();
+      exposeAdminCleanupIfAuthorized(userProfile.role);
     } else {
-      const defaultRole = (name.toLowerCase() === 'admin') ? 'admin' : 'user';
+      const defaultRole = 'user';
       const rec = await firebaseManager.users.addUser(name, defaultRole as any);
 
-      const oldUserId = userProfile.id;
       userProfile.role = rec.role as any;
       userProfile.id = rec.id;
       saveUserProfile();
+      exposeAdminCleanupIfAuthorized(userProfile.role);
     }
   } catch (e) {
     console.error('ensureUserSyncedWithFirebase failed:', e);
@@ -2393,11 +2389,13 @@ type UserScores = {
 let userScores: UserScores = {};
 
 function getUserId(): string {
-  if (!userProfile.id) {
-    userProfile.id = 'user_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
-    saveUserProfile();
+  try {
+    return getCurrentUserId();
+  } catch {
+    // Auth not yet initialized — fall back to cached profile id if available
+    if (userProfile.id) return userProfile.id;
+    throw new Error('getUserId: Firebase Auth not initialized and no cached id');
   }
-  return userProfile.id;
 }
 
 function loadUserProfile(): void {
@@ -2470,6 +2468,11 @@ async function getBestScore(levelPath: string): Promise<number | null> {
 let firebaseReady = false;
 (async () => {
   try {
+    // Initialize Firebase Anonymous Auth first — establishes the stable UID
+    const uid = await initAuth();
+    userProfile.id = uid;
+    saveUserProfile();
+
     await firebaseManager.init();
     firebaseReady = true;
     // Load global game settings (if present) and apply runtime physics

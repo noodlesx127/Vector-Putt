@@ -25,8 +25,10 @@ export interface CleanupOptions {
 
 export class DatabaseCleanup {
   private report: CleanupReport;
+  private readonly currentUserRole: string;
 
-  constructor() {
+  constructor(currentUserRole = 'user') {
+    this.currentUserRole = currentUserRole;
     this.report = {
       timestamp: new Date().toISOString(),
       totalLevelsScanned: 0,
@@ -41,6 +43,9 @@ export class DatabaseCleanup {
   }
 
   async cleanup(options: CleanupOptions = {}): Promise<CleanupReport> {
+    if (this.currentUserRole !== 'admin') {
+      throw new Error('DatabaseCleanup.cleanup() requires admin role');
+    }
     console.log('🧹 Starting Firebase database cleanup...');
     console.log('Options:', options);
 
@@ -464,8 +469,8 @@ export class DatabaseCleanup {
   }
 
   // Quick cleanup presets
-  static async quickCleanup(): Promise<CleanupReport> {
-    const cleanup = new DatabaseCleanup();
+  static async quickCleanup(currentUserRole = 'user'): Promise<CleanupReport> {
+    const cleanup = new DatabaseCleanup(currentUserRole);
     return cleanup.cleanup({
       removeDuplicateLevels: true,
       removeDuplicateUsers: true,
@@ -476,8 +481,8 @@ export class DatabaseCleanup {
     });
   }
 
-  static async dryRunCleanup(): Promise<CleanupReport> {
-    const cleanup = new DatabaseCleanup();
+  static async dryRunCleanup(currentUserRole = 'user'): Promise<CleanupReport> {
+    const cleanup = new DatabaseCleanup(currentUserRole);
     return cleanup.cleanup({
       removeDuplicateLevels: true,
       removeDuplicateUsers: true,
@@ -488,8 +493,8 @@ export class DatabaseCleanup {
     });
   }
 
-  static async removeTestDataOnly(): Promise<CleanupReport> {
-    const cleanup = new DatabaseCleanup();
+  static async removeTestDataOnly(currentUserRole = 'user'): Promise<CleanupReport> {
+    const cleanup = new DatabaseCleanup(currentUserRole);
     return cleanup.cleanup({
       removeDuplicateLevels: false,
       removeDuplicateUsers: false,

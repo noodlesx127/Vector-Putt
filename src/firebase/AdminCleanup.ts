@@ -16,7 +16,16 @@ export class AdminCleanup {
     error: null
   };
 
+  private currentUserRole: string;
   private listeners: ((state: AdminCleanupState) => void)[] = [];
+
+  constructor(currentUserRole = 'user') {
+    this.currentUserRole = currentUserRole;
+  }
+
+  setRole(role: string): void {
+    this.currentUserRole = role;
+  }
 
   // Subscribe to state changes
   subscribe(listener: (state: AdminCleanupState) => void): () => void {
@@ -47,7 +56,7 @@ export class AdminCleanup {
     this.notifyListeners();
 
     try {
-      const cleanup = new DatabaseCleanup();
+      const cleanup = new DatabaseCleanup(this.currentUserRole);
       const report = await cleanup.cleanup(options);
       
       this.state.lastReport = report;
@@ -68,11 +77,11 @@ export class AdminCleanup {
   }
 
   async quickCleanup(): Promise<CleanupReport> {
-    return DatabaseCleanup.quickCleanup();
+    return DatabaseCleanup.quickCleanup(this.currentUserRole);
   }
 
   async removeTestDataOnly(): Promise<CleanupReport> {
-    return DatabaseCleanup.removeTestDataOnly();
+    return DatabaseCleanup.removeTestDataOnly(this.currentUserRole);
   }
 
   // Render cleanup UI for admin panel
@@ -309,9 +318,11 @@ export class AdminCleanup {
 // Global instance for admin panel
 export const adminCleanup = new AdminCleanup();
 
-// Make available globally for HTML onclick handlers
-if (typeof window !== 'undefined') {
-  (window as any).adminCleanup = adminCleanup;
+export function exposeAdminCleanupIfAuthorized(role: string): void {
+  adminCleanup.setRole(role);
+  if (typeof window !== 'undefined' && role === 'admin') {
+    (window as any).adminCleanup = adminCleanup;
+  }
 }
 
 export default AdminCleanup;

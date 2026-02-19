@@ -1,4 +1,5 @@
 // Firebase integration module - centralized Firebase services
+import { getAuth, signInAnonymously } from 'firebase/auth';
 import { FirebaseUsersStore } from './FirebaseUsersStore.js';
 import { FirebaseLevelStore } from './FirebaseLevelStore.js';
 import { FirebaseSettingsStore } from './FirebaseSettingsStore.js';
@@ -74,3 +75,15 @@ export const firebaseManager = new FirebaseManager();
 export default firebaseManager;
 
 // Stores are already exported above
+
+export async function initAuth(): Promise<string> {
+  const auth = getAuth();
+  const result = await signInAnonymously(auth);
+  return result.user.uid;
+}
+
+export function getCurrentUserId(): string {
+  const auth = getAuth();
+  if (!auth.currentUser) throw new Error('Auth not initialized');
+  return auth.currentUser.uid;
+}

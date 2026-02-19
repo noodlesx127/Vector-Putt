@@ -1,7 +1,7 @@
 ## Issues
 ----------
 
-The project is using differnt caching methods. We need to standardize this.
+- One way walls do not render after choosing a direction.
 
 Suggest Par: ** This still needs work **
 
@@ -64,5 +64,3 @@ Level Editor:
 - Changable Ball size setting. accable from the admin menu > Game Settings
 
 - The Course Summary screen is not scrollable where is list the hole, par, Stroke. *** Done ***
-
-- One way walls do not render after choosing a direction. *** FIXED ***

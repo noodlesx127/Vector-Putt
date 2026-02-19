@@ -4403,21 +4403,14 @@ canvas.addEventListener('mousedown', (e) => {
                 const arr = Array.isArray(doc?.users) ? doc.users : [];
                 const match = arr.find((u: any) => (u?.name || '').toLowerCase() === name.toLowerCase());
                 if (match && (match.role === 'admin' || match.role === 'user') && typeof match.id === 'string') {
-                  // If typed 'admin' but stored record is user, bootstrap elevate in profile (persist will happen once store is ready)
-                  const role = (name.toLowerCase() === 'admin') ? 'admin' : match.role;
-                  userProfile.role = role as any;
+                  userProfile.role = match.role as any;
                   userProfile.id = match.id;
                   saveUserProfile();
-                } else if (name.toLowerCase() === 'admin') {
-                  // Last resort: treat name 'admin' as admin until store init completes
-                  userProfile.role = 'admin' as any;
-                  saveUserProfile();
                 }
-              } else if (name.toLowerCase() === 'admin') {
-                userProfile.role = 'admin' as any;
-                saveUserProfile();
               }
-            } catch {}
+            } catch (err: unknown) {
+              console.error('Failed to read localStorage users during offline fallback:', err);
+            }
           }
         } catch (e) {
           console.error('Failed to sync user profile:', e);

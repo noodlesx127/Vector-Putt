@@ -2,6 +2,39 @@
 import { database } from './config.js';
 import { ref, set, get, push, remove, update, onValue, off, DataSnapshot } from 'firebase/database';
 
+// LevelData type used by DatabaseCleanup for data validation
+export interface LevelData {
+  tee?: { x: number; y: number };
+  cup?: { x: number; y: number };
+  walls?: unknown[];
+  wallsPoly?: unknown[];
+  bridges?: unknown[];
+  water?: unknown[];
+  waterPoly?: unknown[];
+  sand?: unknown[];
+  sandPoly?: unknown[];
+  hills?: unknown[];
+  course?: {
+    index?: number;
+    total?: number;
+    title?: string;
+    par?: number;
+  };
+  meta?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/**
+ * Validate and coerce raw level data into a LevelData structure.
+ * Throws if the input is not an object.
+ */
+export function validateLevelData(raw: unknown): LevelData {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid level data: expected a non-null object');
+  }
+  return raw as LevelData;
+}
+
 // Database paths
 const PATHS = {
   users: 'users',
@@ -22,6 +55,8 @@ export interface FirebaseUser {
   enabled: boolean;
   createdAt: number;
   lastActive?: number;
+  /** Set to true on records created for testing — used by DatabaseCleanup.isTestRecord */
+  isTest?: boolean;
 }
 
 // Level data interface
@@ -34,6 +69,8 @@ export interface FirebaseLevel {
   createdAt: number;
   lastModified: number;
   isPublic: boolean;
+  /** Set to true on records created for testing — used by DatabaseCleanup.isTestRecord */
+  isTest?: boolean;
 }
 
 // Score data interface
@@ -219,28 +256,23 @@ export class FirebaseDatabase {
     const publicSnapshot = await get(ref(database, `${PATHS.levels}/${levelId}`));
     if (publicSnapshot.exists()) {
       path = `${PATHS.levels}/${levelId}`;
-      console.log(`Updating public level at path: ${path}`);
     } else if (userId) {
       // Check if level exists in user levels
       const userSnapshot = await get(ref(database, `${PATHS.userLevels}/${userId}/${levelId}`));
       if (userSnapshot.exists()) {
         path = `${PATHS.userLevels}/${userId}/${levelId}`;
-        console.log(`Updating user level at path: ${path}`);
       } else {
         throw new Error(`Level ${levelId} not found in public or user levels`);
       }
     } else {
       // Fallback to public levels path if no userId provided
       path = `${PATHS.levels}/${levelId}`;
-      console.log(`Fallback: updating at public path: ${path}`);
     }
     
     await update(ref(database, path), {
       ...updates,
       lastModified: Date.now()
     });
-    
-    console.log(`Successfully updated level ${levelId} at ${path}`);
   }
 
   static async deleteLevel(levelId: string, userId?: string): Promise<void> {
@@ -249,23 +281,18 @@ export class FirebaseDatabase {
     const publicRef = ref(database, publicPath);
     const publicSnapshot = await get(publicRef);
     if (publicSnapshot.exists()) {
-      console.log(`Deleting public level at path: ${publicPath}`);
       await remove(publicRef);
-      console.log(`Deleted level ${levelId} from public levels`);
       return;
     }
 
     // Otherwise, delete from user levels if userId provided
     if (userId) {
       const userPath = `${PATHS.userLevels}/${userId}/${levelId}`;
-      console.log(`Deleting user level at path: ${userPath}`);
       await remove(ref(database, userPath));
-      console.log(`Deleted level ${levelId} for user ${userId}`);
       return;
     }
 
     // Fallback: attempt public path removal even if not found (no-op if absent)
-    console.warn(`deleteLevel fallback: level ${levelId} not found in public and no userId provided; attempting public removal anyway`);
     await remove(publicRef);
   }
 

@@ -1,4 +1,6 @@
 // Firebase-based leaderboard management system
+import { runTransaction, ref, onValue, off } from 'firebase/database';
+import { database } from './config.js';
 import {
   FirebaseDatabase,
   LeaderboardKind,
@@ -58,10 +60,17 @@ function sortEntries(entries: LeaderboardEntry[]): LeaderboardEntry[] {
   });
 }
 
+// Path helper (mirrors the private static in FirebaseDatabase)
+function leaderboardEntriesPath(kind: LeaderboardKind, boardId: string): string {
+  return `leaderboards/${kind}/${boardId}/entries`;
+}
+
 export class FirebaseLeaderboardStore {
   private initialized = false;
   private boardCache: Map<string, LeaderboardBoard> = new Map();
   private settingsCache: LeaderboardSettings | null = null;
+  // F3-12: track per-board onValue unsubscribe handles to avoid duplicate listeners
+  private boardListeners: Map<string, () => void> = new Map();
 
   async init(): Promise<void> {
     if (this.initialized) return;
@@ -100,7 +109,11 @@ export class FirebaseLeaderboardStore {
       return this.boardCache.get(cacheKey)!;
     }
     const board = await FirebaseDatabase.getLeaderboard(kind, id);
-    if (board) this.boardCache.set(cacheKey, board);
+    if (board) {
+      this.boardCache.set(cacheKey, board);
+      // F3-12: Set up real-time listener the first time this board is fetched
+      this.subscribeBoard(kind, id);
+    }
     return board;
   }
 
@@ -172,6 +185,34 @@ export class FirebaseLeaderboardStore {
     this.settingsCache = null;
   }
 
+  /**
+   * F3-12: Set up an onValue listener on the board's entries path.
+   * When remote data changes, update boardCache with the fresh board.
+   * Does nothing if a listener is already registered for this board.
+   */
+  private subscribeBoard(kind: LeaderboardKind, boardId: string): void {
+    const cacheKey = `${kind}:${boardId}`;
+    if (this.boardListeners.has(cacheKey)) return;
+
+    const entriesRef = ref(database, leaderboardEntriesPath(kind, boardId));
+    const unsubscribeFn = onValue(entriesRef, (snapshot) => {
+      const entries: Record<string, LeaderboardEntry> = snapshot.exists()
+        ? (snapshot.val() as Record<string, LeaderboardEntry>)
+        : {};
+      const existing = this.boardCache.get(cacheKey);
+      if (existing) {
+        this.boardCache.set(cacheKey, { ...existing, entries });
+      }
+    });
+
+    // onValue returns an unsubscribe function in the modular Firebase SDK
+    this.boardListeners.set(cacheKey, () => off(entriesRef, 'value', unsubscribeFn));
+  }
+
+  /**
+   * F3-02: Wrap the read-modify-write of board entries in a Firebase transaction
+   * to eliminate the race condition in the previous non-atomic read+write pattern.
+   */
   private async updateBoard(
     kind: LeaderboardKind,
     boardId: string,
@@ -181,31 +222,36 @@ export class FirebaseLeaderboardStore {
     timeMs?: number
   ): Promise<void> {
     const settings = await this.getSettings();
-    const entries = await FirebaseDatabase.getLeaderboardEntries(kind, boardId);
+    const entriesRef = ref(database, leaderboardEntriesPath(kind, boardId));
     const now = Date.now();
 
-    const existing = entries[userId];
-    const candidate: LeaderboardEntry = {
-      userId,
-      username,
-      bestStrokes: strokes,
-      bestTimeMs: timeMs,
-      attempts: (existing?.attempts ?? 0) + 1,
-      lastUpdated: now
-    };
+    await runTransaction(entriesRef, (currentEntries: Record<string, LeaderboardEntry> | null) => {
+      const entries: Record<string, LeaderboardEntry> = currentEntries ?? {};
+      const existing = entries[userId];
 
-    let entryToStore: LeaderboardEntry;
-    if (shouldReplaceEntry(existing, candidate, settings.allowTies)) {
-      entryToStore = candidate;
-    } else {
-      entryToStore = {
-        ...existing!,
-        attempts: existing!.attempts + 1,
+      const candidate: LeaderboardEntry = {
+        userId,
+        username,
+        bestStrokes: strokes,
+        bestTimeMs: timeMs,
+        attempts: (existing?.attempts ?? 0) + 1,
         lastUpdated: now
       };
-    }
 
-    await FirebaseDatabase.upsertLeaderboardEntry(kind, boardId, userId, entryToStore);
+      let entryToStore: LeaderboardEntry;
+      if (shouldReplaceEntry(existing, candidate, settings.allowTies)) {
+        entryToStore = candidate;
+      } else {
+        entryToStore = {
+          ...existing!,
+          attempts: existing!.attempts + 1,
+          lastUpdated: now
+        };
+      }
+
+      return { ...entries, [userId]: entryToStore };
+    });
+
     await this.pruneBoard(kind, boardId, settings.maxEntriesPerBoard);
     this.boardCache.delete(`${kind}:${boardId}`);
   }
@@ -227,6 +273,19 @@ export class FirebaseLeaderboardStore {
         }
       }
     }
+  }
+
+  /**
+   * F3-12: Tear down all real-time listeners. Call this for test cleanup.
+   */
+  destroy(): void {
+    for (const unsubscribe of this.boardListeners.values()) {
+      unsubscribe();
+    }
+    this.boardListeners.clear();
+    this.boardCache.clear();
+    this.settingsCache = null;
+    this.initialized = false;
   }
 }
 

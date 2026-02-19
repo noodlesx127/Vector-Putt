@@ -1,4 +1,6 @@
 // Firebase-based score tracking system
+import { ref, onValue, off } from 'firebase/database';
+import { database } from './config.js';
 import { FirebaseDatabase, FirebaseScore } from './database.js';
 
 export interface ScoreRecord {
@@ -19,6 +21,8 @@ export interface UserScores {
 export class FirebaseScoreStore {
   private initialized = false;
   private cachedScores: Map<string, UserScores> = new Map();
+  // F3-11: track per-user onValue unsubscribe handles to avoid duplicate listeners
+  private scoreListeners: Map<string, () => void> = new Map();
 
   async init(): Promise<void> {
     if (this.initialized) return;
@@ -60,13 +64,34 @@ export class FirebaseScoreStore {
 
       // Cache the scores
       this.cachedScores.set(userId, userScores);
-      
+
+      // F3-11: Set up real-time listener the first time this userId is loaded
+      this.subscribeUserScores(userId);
+
       return userScores;
 
     } catch (error) {
       console.error('Failed to load user scores from Firebase:', error);
       return {};
     }
+  }
+
+  /**
+   * F3-11: Register an onValue listener for the given user's scores path.
+   * When remote data changes, invalidate (delete) the cached entry so the
+   * next call to loadUserScores fetches a fresh snapshot.
+   * Does nothing if a listener is already registered for this userId.
+   */
+  private subscribeUserScores(userId: string): void {
+    if (this.scoreListeners.has(userId)) return;
+
+    const scoresRef = ref(database, `scores/${userId}`);
+    const unsubscribeFn = onValue(scoresRef, (_snapshot) => {
+      // Invalidate cache on any remote change so next read gets fresh data
+      this.cachedScores.delete(userId);
+    });
+
+    this.scoreListeners.set(userId, () => off(scoresRef, 'value', unsubscribeFn));
   }
 
   // Save a score
@@ -163,13 +188,15 @@ export class FirebaseScoreStore {
       const migrationPromises: Promise<void>[] = [];
       
       for (const [levelPath, scoreData] of Object.entries(userScores)) {
-        const scores = scoreData as any;
+        const scores = scoreData as { allScores?: unknown[] };
         if (scores && Array.isArray(scores.allScores)) {
           // Save each score
           for (const strokes of scores.allScores) {
-            migrationPromises.push(
-              this.saveScore(userId, levelPath, strokes)
-            );
+            if (typeof strokes === 'number') {
+              migrationPromises.push(
+                this.saveScore(userId, levelPath, strokes)
+              );
+            }
           }
         }
       }

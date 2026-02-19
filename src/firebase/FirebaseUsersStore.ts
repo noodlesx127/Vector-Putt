@@ -22,10 +22,6 @@ function nowIso(): string {
   return new Date().toISOString(); 
 }
 
-function newId(): string {
-  return 'user_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
-}
-
 function deepClone<T>(o: T): T { 
   return JSON.parse(JSON.stringify(o)); 
 }
@@ -151,16 +147,8 @@ export class FirebaseUsersStore {
         createdAt: Date.now()
       };
 
-      let userId: string | undefined;
-      try {
-        userId = await (FirebaseDatabase.createUser as any)(newUser);
-      } catch (e) {
-        // Swallow and fallback to local id; tests may not mock createUser
-        console.warn('createUser failed or not mocked; falling back to local id');
-      }
-      if (!userId) {
-        userId = newId();
-      }
+      // E2-21/E2-22: Let createUser errors propagate; do not swallow them.
+      const userId = await FirebaseDatabase.createUser(newUser);
 
       const userRecord: UserRecord = {
         id: userId,

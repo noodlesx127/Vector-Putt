@@ -12,7 +12,24 @@ vi.mock('../firebase/config', () => ({
     storageBucket: 'test-project.appspot.com',
     messagingSenderId: '123456789',
     appId: 'test-app-id'
-  }
+  },
+  // Provide a stub database instance so stores that import `database` from config
+  // can call ref/onValue/off without hitting a real Firebase connection.
+  database: {}
+}));
+
+// Stub the firebase/database module functions used directly by store implementations
+// (FirebaseScoreStore.subscribeUserScores, FirebaseLeaderboardStore.subscribeBoard, etc.)
+vi.mock('firebase/database', () => ({
+  ref: vi.fn(() => ({})),
+  onValue: vi.fn(() => vi.fn()),
+  off: vi.fn(),
+  runTransaction: vi.fn(() => Promise.resolve()),
+  get: vi.fn(() => Promise.resolve({ exists: () => false, val: () => null })),
+  set: vi.fn(() => Promise.resolve()),
+  push: vi.fn(() => ({ key: 'mock-key' })),
+  remove: vi.fn(() => Promise.resolve()),
+  update: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('../firebase/database', () => ({
@@ -37,6 +54,8 @@ vi.mock('../firebase/database', () => ({
     // Settings
     saveUserSettings: vi.fn(),
     getUserSettings: vi.fn(),
+    // Listeners
+    onUsersChange: vi.fn().mockReturnValue(() => {}),
     // Utilities
     initializeDefaultData: vi.fn(),
     migrateFromLocalStorage: vi.fn()
@@ -214,6 +233,8 @@ describe('Firebase Connection Tests', () => {
     });
 
     it('should delete a user from Firebase', async () => {
+      // Ensure createUser resolves with a valid ID (previous test may have set a rejection)
+      vi.mocked(FirebaseDatabase.createUser).mockResolvedValue('new-test-user-id' as any);
       // Add a user to the store first so it can be removed
       const testUser = await firebaseManager.users.addUser('Test User', 'user');
       vi.mocked(FirebaseDatabase.deleteUser).mockResolvedValue(undefined as any);

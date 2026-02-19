@@ -1,6 +1,6 @@
 // Firebase Database Cleanup Tool
 // Handles duplicate removal, data integrity fixes, and database maintenance
-import { FirebaseDatabase, FirebaseLevel, FirebaseUser } from './database.js';
+import { FirebaseDatabase, FirebaseLevel, FirebaseUser, validateLevelData, LevelData } from './database.js';
 
 export interface CleanupReport {
   timestamp: string;
@@ -98,6 +98,7 @@ export class DatabaseCleanup {
     console.log('👥 Cleaning up users...');
 
     try {
+      // F3-05: Capture snapshot once before the loop; only operate on these keys
       const users = await FirebaseDatabase.getUsers();
       this.report.totalUsersScanned = users.length;
 
@@ -108,11 +109,13 @@ export class DatabaseCleanup {
         if (!usersByName.has(name)) {
           usersByName.set(name, []);
         }
-        usersByName.get(name)!.push(user);
+        // P1-07: guard Map.get() — entry is guaranteed to exist since we just set it above
+        const userBucket = usersByName.get(name);
+        if (userBucket) userBucket.push(user);
       }
 
       // Remove duplicates (keep the oldest one)
-      for (const [name, duplicateUsers] of usersByName) {
+      for (const [_name, duplicateUsers] of usersByName) {
         if (duplicateUsers.length > 1) {
           // Sort by creation date (oldest first)
           duplicateUsers.sort((a, b) => a.createdAt - b.createdAt);
@@ -178,9 +181,8 @@ export class DatabaseCleanup {
       const levels = await FirebaseDatabase.getLevels();
       this.report.totalLevelsScanned = levels.length;
 
-      // Get all valid users for orphan detection
-      const users = await FirebaseDatabase.getUsers();
-      const validUserIds = new Set(users.map(u => u.id));
+      // Get all valid users for author-name resolution (not for orphan detection — see below)
+      const usersForNames = await FirebaseDatabase.getUsers();
 
       // Find duplicates by title and author
       const levelsByKey = new Map<string, FirebaseLevel[]>();
@@ -191,11 +193,13 @@ export class DatabaseCleanup {
         if (!levelsByKey.has(key)) {
           levelsByKey.set(key, []);
         }
-        levelsByKey.get(key)!.push(level);
+        // P1-07: guard Map.get() — entry is guaranteed to exist since we just set it above
+        const levelBucket = levelsByKey.get(key);
+        if (levelBucket) levelBucket.push(level);
       }
 
       // Process each group of levels
-      for (const [key, duplicateLevels] of levelsByKey) {
+      for (const [_key, duplicateLevels] of levelsByKey) {
         // Remove duplicates (keep the newest one)
         if (duplicateLevels.length > 1 && options.removeDuplicateLevels) {
           // Sort by creation date (newest first)
@@ -215,15 +219,20 @@ export class DatabaseCleanup {
 
         // Check for orphaned levels and invalid data
         for (const level of duplicateLevels) {
-          // Remove orphaned levels (author no longer exists)
-          if (options.removeOrphanedLevels && level.authorId && !validUserIds.has(level.authorId)) {
-            console.log(`🗑️ Removing orphaned level: ${level.title} (author ${level.authorId} not found)`);
-            
-            if (!options.dryRun) {
-              await FirebaseDatabase.deleteLevel(level.id);
+          // F3-16: Re-fetch a live user snapshot right at the point of orphan detection
+          // so we don't act on a snapshot that may have become stale during this loop.
+          if (options.removeOrphanedLevels && level.authorId) {
+            const liveUsers = await FirebaseDatabase.getUsers();
+            const liveValidIds = new Set(liveUsers.map(u => u.id));
+            if (!liveValidIds.has(level.authorId)) {
+              console.log(`🗑️ Removing orphaned level: ${level.title} (author ${level.authorId} not found)`);
+              
+              if (!options.dryRun) {
+                await FirebaseDatabase.deleteLevel(level.id);
+              }
+              this.report.orphanedLevelsRemoved++;
+              continue;
             }
-            this.report.orphanedLevelsRemoved++;
-            continue;
           }
 
           // Fix invalid level data
@@ -238,7 +247,7 @@ export class DatabaseCleanup {
             }
 
             if (!level.authorName || level.authorName.trim() === '') {
-              const author = users.find(u => u.id === level.authorId);
+              const author = usersForNames.find(u => u.id === level.authorId);
               updates.authorName = author?.name || 'Unknown Author';
               needsUpdate = true;
             }
@@ -259,9 +268,17 @@ export class DatabaseCleanup {
             }
 
             // Validate level data structure
-            if (level.data) {
-              const data = level.data;
+            if (level.data !== null && level.data !== undefined) {
+              let data: LevelData;
               let dataFixed = false;
+
+              // Attempt to parse/validate existing data; fall back to minimal skeleton
+              try {
+                data = validateLevelData(level.data);
+              } catch {
+                data = { tee: { x: 100, y: 100 }, cup: { x: 500, y: 300 } };
+                dataFixed = true;
+              }
 
               // Ensure required level components exist
               if (!data.tee) {
@@ -353,10 +370,11 @@ export class DatabaseCleanup {
     console.log('🧪 Removing test data...');
 
     try {
+      // F3-15: Use isTestRecord predicate that checks for explicit isTest === true field
       // Remove test users
       const users = await FirebaseDatabase.getUsers();
       for (const user of users) {
-        if (this.isTestData(user.name) || this.isTestData(user.id)) {
+        if (this.isTestRecord(user)) {
           console.log(`🗑️ Removing test user: ${user.name} (${user.id})`);
           if (!options.dryRun) {
             await FirebaseDatabase.deleteUser(user.id);
@@ -368,10 +386,7 @@ export class DatabaseCleanup {
       // Remove test levels
       const levels = await FirebaseDatabase.getLevels();
       for (const level of levels) {
-        if (this.isTestData(level.title) || 
-            this.isTestData(level.authorName) || 
-            this.isTestData(level.authorId) ||
-            this.isTestData(level.id)) {
+        if (this.isTestRecord(level)) {
           console.log(`🗑️ Removing test level: ${level.title} (${level.id})`);
           if (!options.dryRun) {
             await FirebaseDatabase.deleteLevel(level.id);
@@ -386,27 +401,13 @@ export class DatabaseCleanup {
     }
   }
 
-  private isTestData(value: string): boolean {
-    if (!value) return false;
-    
-    const testPatterns = [
-      /test/i,
-      /integration/i,
-      /mock/i,
-      /dummy/i,
-      /sample/i,
-      /temp/i,
-      /temporary/i,
-      /debug/i,
-      /dev/i,
-      /development/i,
-      /-test-/i,
-      /_test_/i,
-      /^test-/i,
-      /^integration-/i
-    ];
-
-    return testPatterns.some(pattern => pattern.test(value));
+  /**
+   * F3-15: Returns true only if the record has an explicit `isTest: true` field.
+   * Never matches on names, IDs, or other string patterns to avoid false positives
+   * (e.g., a user named "developer" or a level titled "Developer Guide").
+   */
+  private isTestRecord(record: FirebaseUser | FirebaseLevel): boolean {
+    return record.isTest === true;
   }
 
   private async validateDataIntegrity(): Promise<void> {

@@ -506,9 +506,9 @@ export function validateLevelData(data: any): { valid: boolean; errors: string[]
   if (exceed(data.posts, countLimit)) errors.push(`Too many posts: max ${countLimit}`);
   if (exceed(data.hills, countLimit)) errors.push(`Too many hills: max ${countLimit}`);
   if (exceed(data.decorations, countLimit)) errors.push(`Too many decorations: max ${countLimit}`);
-  if (exceed(data.wallsPoly, polyCountLimit)) errors.push(`Too many polygon walls: max ${polyCountLimit}`);
-  if (exceed(data.waterPoly, polyCountLimit)) errors.push(`Too many polygon water areas: max ${polyCountLimit}`);
-  if (exceed(data.sandPoly, polyCountLimit)) errors.push(`Too many polygon sand areas: max ${polyCountLimit}`);
+  if (exceed(data.wallsPoly, polyCountLimit)) errors.push(`wallsPoly exceeds max ${polyCountLimit} polygon walls`);
+  if (exceed(data.waterPoly, polyCountLimit)) errors.push(`waterPoly exceeds max ${polyCountLimit} polygon water areas`);
+  if (exceed(data.sandPoly, polyCountLimit)) errors.push(`sandPoly exceeds max ${polyCountLimit} polygon sand areas`);
   const checkPolyPointsLimit = (arr: any[] | undefined, name: string) => {
     if (!Array.isArray(arr)) return;
     arr.forEach((o, i) => {

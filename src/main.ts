@@ -201,6 +201,14 @@ type UiOverlayState = {
   currentPath?: Array<{ x: number; y: number }>;
   selectedItem?: { type: string; index: number } | null;
   selectedPoint?: { itemType: string; itemIndex: number; pointIndex: number } | null;
+  // Annotation canvas rendering cache (populated during draw, consumed by mouse handler)
+  canvasInfo?: { x: number; y: number; w: number; h: number; scale: number };
+  // Import Review rendering cache (populated during draw)
+  imageCanvas?: HTMLCanvasElement;
+  // Import Review: timestamp of last threshold recompute
+  lastRecomputeAt?: number;
+  // Prompt overlay custom label
+  okLabel?: string;
 };
 
 let uiOverlay: UiOverlayState = { kind: 'none' };
@@ -297,7 +305,7 @@ function drawLeaderboardPanel(
 }
 
 // Annotation overlay: allows manual tracing of level elements
-export async function showAnnotateScreenshot(file: File, opts: AnnotationOptions): Promise<any | null> {
+export async function showAnnotateScreenshot(file: File, opts: AnnotationOptions): Promise<Level | null> {
   return new Promise(async (resolve) => {
     try {
       // Load and prepare image
@@ -809,10 +817,9 @@ function handleOverlayMouseDown(e: MouseEvent) {
       if (uiOverlay.kind === 'importReview') {
         if (hs.kind === 'btn') {
           const a = hs.action || '';
-          const o: any = uiOverlay as any;
-          const applyToggle = (key: 'showWalls'|'showSand'|'showWater') => { o[key] = !(o[key] !== false); };
+          const applyToggle = (key: 'showWalls'|'showSand'|'showWater') => { uiOverlay[key] = !(uiOverlay[key] !== false); };
           const nudgeThresholds = (looser: boolean) => {
-            const t = o.thresholds || buildDefaultThresholds();
+            const t = uiOverlay.thresholds || buildDefaultThresholds();
             const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
             const clamp360 = (v: number) => Math.max(0, Math.min(360, v));
             // Slightly larger nudge so users see an effect per click
@@ -837,20 +844,20 @@ function handleOverlayMouseDown(e: MouseEvent) {
             // Walls (gray/low sat high val)
             t.walls.sMax = clamp01(t.walls.sMax + (looser ? dS : -dS));
             t.walls.vMin = clamp01(t.walls.vMin - dV);
-            o.thresholds = t;
+            uiOverlay.thresholds = t;
           };
           const recompute = async () => {
             try {
-              const img: ImageData | undefined = o.imageData;
+              const img: ImageData | undefined = uiOverlay.imageData;
               if (!img) return;
-              const fair = o.fairway || { x: 0, y: 0, w: img.width, h: img.height };
-              const grid = o.gridSize || 20;
-              const cw = o.canvas?.width || img.width;
-              const ch = o.canvas?.height || img.height;
-              if (o.thresholds) {
-                o.previewPolys = await computePolysFromThresholds(img, fair, o.thresholds, grid, cw, ch);
+              const fair = uiOverlay.fairway || { x: 0, y: 0, w: img.width, h: img.height };
+              const grid = uiOverlay.gridSize || 20;
+              const cw = uiOverlay.canvas?.width || img.width;
+              const ch = uiOverlay.canvas?.height || img.height;
+              if (uiOverlay.thresholds) {
+                uiOverlay.previewPolys = await computePolysFromThresholds(img, fair, uiOverlay.thresholds, grid, cw, ch);
               }
-              o.lastRecomputeAt = (typeof performance !== 'undefined') ? performance.now() : Date.now();
+              uiOverlay.lastRecomputeAt = (typeof performance !== 'undefined') ? performance.now() : Date.now();
             } catch {}
           };
           if (a === 'toggle_walls') { applyToggle('showWalls'); return; }
@@ -860,14 +867,14 @@ function handleOverlayMouseDown(e: MouseEvent) {
           if (a === 'stricter') { nudgeThresholds(false); recompute().catch(console.error); return; }
           if (a === 'recompute') { recompute().catch(console.error); return; }
           if (a === 'accept') {
-            const polys0 = (o.previewPolys || o.currentPolys) || { wallsPoly: [], sandPoly: [], waterPoly: [] };
+            const polys0 = (uiOverlay.previewPolys || uiOverlay.currentPolys) || { wallsPoly: [], sandPoly: [], waterPoly: [] };
             // Honor visibility toggles: if a layer is hidden in the review, exclude it on Accept
             const polys = {
-              wallsPoly: (o.showWalls === false) ? [] : (polys0.wallsPoly || []),
-              sandPoly:  (o.showSand  === false) ? [] : (polys0.sandPoly  || []),
-              waterPoly: (o.showWater === false) ? [] : (polys0.waterPoly || [])
+              wallsPoly: (uiOverlay.showWalls === false) ? [] : (polys0.wallsPoly || []),
+              sandPoly:  (uiOverlay.showSand  === false) ? [] : (polys0.sandPoly  || []),
+              waterPoly: (uiOverlay.showWater === false) ? [] : (polys0.waterPoly || [])
             };
-            uiOverlay.resolve?.({ thresholds: o.thresholds, polys });
+            uiOverlay.resolve?.({ thresholds: uiOverlay.thresholds, polys });
             uiOverlay = { kind: 'none' } as any;
             return;
           }
@@ -948,7 +955,7 @@ function handleOverlayMouseDown(e: MouseEvent) {
         if (hs.kind === 'canvas') {
           // Canvas interaction functionality
           const tool = uiOverlay.currentTool || 'walls';
-          const canvasInfo = (uiOverlay as any).canvasInfo;
+          const canvasInfo = uiOverlay.canvasInfo;
           if (!canvasInfo) return;
           
           // Convert screen coordinates to image coordinates
@@ -2263,8 +2270,9 @@ window.addEventListener('unhandledrejection', (ev) => {
 });
 
 // Game state
+type GameState = 'menu' | 'course' | 'options' | 'users' | 'changelog' | 'loading' | 'play' | 'sunk' | 'summary' | 'levelEditor' | 'userLevels' | 'adminMenu' | 'levelManagement' | 'gameSettings' | 'leaderboardsAdmin';
 let lastTime = performance.now();
-let gameState: 'menu' | 'course' | 'options' | 'users' | 'changelog' | 'loading' | 'play' | 'sunk' | 'summary' | 'levelEditor' | 'userLevels' | 'adminMenu' | 'levelManagement' | 'gameSettings' | 'leaderboardsAdmin' = 'menu';
+let gameState: GameState = 'menu';
 
 // Course Select state
 let courseSelectState = {
@@ -2289,6 +2297,9 @@ let singleLevelMode = false;
 // Track current level path and best score for HUD display (course mode only)
 let currentLevelPath: string | null = null;
 let bestScoreForCurrentLevel: number | null = null;
+// Set to true when starting a brand-new course/session; false on retry so
+// courseScores are preserved across replays of the same hole (G4-04).
+let freshStart = true;
 const APP_VERSION = '0.3.27';
 const restitution = 0.9; // wall bounce energy retention
 // Runtime-tunable physics (admin)
@@ -3143,6 +3154,7 @@ async function playUserLevel(level: UserLevelEntry): Promise<void> {
     
     // Set up single-level play mode
     singleLevelMode = true;
+    freshStart = true;
     gameState = 'play';
     currentLevelIndex = 0;
     courseScores = [];
@@ -3365,6 +3377,7 @@ async function loadLevelFromData(levelData: any): Promise<void> {
 
     // Configure single-level session state
     singleLevelMode = true;
+    freshStart = true;
     activeCourseId = null;
     levelPaths = [tempPath];
     levelBoardIds = [null];
@@ -3420,6 +3433,7 @@ async function testLevelFromEditor(levelData: any): Promise<void> {
     // Mark that we're testing a level
     isTestingLevel = true;
     singleLevelMode = true;
+    freshStart = true;
     
     // Switch to play mode
     gameState = 'play';
@@ -3465,9 +3479,8 @@ function submitLevelLeaderboard(index: number, strokes: number, elapsedMs: numbe
     username: getUsername(),
     strokes,
     timeMs: typeof elapsedMs === 'number' ? elapsedMs : undefined
-  }).catch((err: unknown) => {
-    console.warn(`Failed to record leaderboard entry for level ${boardId}`, err);
-  }).finally(async () => {
+  }).then(async () => {
+    // Record succeeded — now fetch and display the leaderboard (F3-17).
     if (levelLeaderboardRequestToken !== token) return;
     try {
       const entries = await firebaseLeaderboardStore.getTopEntries('levels', boardId, 5);
@@ -3504,6 +3517,14 @@ function submitLevelLeaderboard(index: number, strokes: number, elapsedMs: numbe
       if (levelLeaderboardRequestToken === token) {
         levelLeaderboardLoading = false;
       }
+    }
+  }).catch((err: unknown) => {
+    // Record failed — show an error toast and do NOT display the leaderboard
+    // as if the save succeeded (F3-17).
+    console.warn(`Failed to record leaderboard entry for level ${boardId}`, err);
+    showUiToast('Could not save your score. Please check your connection.');
+    if (levelLeaderboardRequestToken === token) {
+      levelLeaderboardLoading = false;
     }
   });
 }
@@ -3571,7 +3592,7 @@ let transitioning = false; // prevent double-advance while changing holes
 let lastAdvanceFromSunkMs = 0; // used to swallow trailing click after mousedown
 const CLICK_SWALLOW_MS = 180; // shorten delay for snappier feel
 
-let previousGameState: 'menu' | 'course' | 'options' | 'users' | 'changelog' | 'loading' | 'play' | 'sunk' | 'summary' | 'levelEditor' | 'adminMenu' | 'levelManagement' = 'menu';
+let previousGameState: GameState = 'menu';
 
 type SummaryMode = 'course' | 'level';
 let summaryMode: SummaryMode = 'course';
@@ -3839,6 +3860,7 @@ function restartFromSummary(): void {
   summaryTimer = null;
   transitioning = false;
   courseStartMs = null;
+  freshStart = true;
   courseScores = [];
   courseTimes = [];
   coursePars = [];
@@ -4027,6 +4049,7 @@ async function startCourseFromFile(courseJsonPath: string): Promise<void> {
       levelPaths = data.levels;
       activeCourseId = null;
       levelBoardIds = levelPaths.map(() => null);
+      freshStart = true;
       courseScores = [];
       courseTimes = [];
       coursePars = [];
@@ -4124,6 +4147,7 @@ async function startDevCourseFromFirebase(): Promise<void> {
   activeCourseId = null;
   levelBoardIds = devEntries.map((entry: any) => entry?.name ?? null);
   devLevels.forEach((level, i) => levelCache.set(`dev:level${i}`, level));
+  freshStart = true;
   courseScores = [];
   courseTimes = [];
   coursePars = [];
@@ -4184,6 +4208,7 @@ async function startFirebaseCourse(courseData: any): Promise<void> {
     activeCourseId = courseData.id || null;
     levelBoardIds = levelIds.map((id: string) => id || null);
     levels.forEach((level, i) => levelCache.set(`course:${courseData.id}:${i}`, level));
+    freshStart = true;
     courseScores = new Array(levels.length).fill(0);
     courseTimes = new Array(levels.length).fill(0);
     coursePars = levels.map(level => level.par || 3);
@@ -4487,7 +4512,7 @@ canvas.addEventListener('mousedown', (e) => {
     }
   }
   // Handle Course Select interactions
-  if ((gameState as any) === 'course') {
+  if (gameState === 'course') {
     // Check for course item clicks
     for (const hs of courseSelectHotspots) {
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) {
@@ -5359,7 +5384,7 @@ canvas.addEventListener('mousemove', (e) => {
   }
 
   // Course Select hover feedback
-  if ((gameState as any) === 'course') {
+  if ((gameState as GameState) === 'course') {
     let over = false; hoverCourseAction = null;
     for (const hs of courseSelectHotspots) {
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) { over = true; hoverCourseAction = hs.action || null; break; }
@@ -7821,7 +7846,7 @@ function draw() {
     return;
   }
   // Main Menu
-  if ((gameState as any) === 'menu') {
+  if ((gameState as GameState) === 'menu') {
     // Legacy duplicate menu path; the panelized Main Menu draws earlier in draw().
     // Intentionally skip to avoid double-draw with old layout.
     renderGlobalOverlays();
@@ -8932,7 +8957,7 @@ function renderGlobalOverlays(): void {
       ctx.fillRect(okx, by, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(okx, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '15px system-ui, sans-serif';
-      const okLabel = (uiOverlay as any).okLabel || ((uiOverlay.title === 'Save' || uiOverlay.title === 'Save As' || uiOverlay.title === 'Metadata') ? 'Save' : 'OK');
+      const okLabel = uiOverlay.okLabel || ((uiOverlay.title === 'Save' || uiOverlay.title === 'Save As' || uiOverlay.title === 'Metadata') ? 'Save' : 'OK');
       ctx.fillText(okLabel, okx + bw / 2, by + bh / 2 + 0.5);
       overlayHotspots.push({ kind: 'btn', index: 0, x: okx, y: by, w: bw, h: bh });
       ctx.fillStyle = 'rgba(255,255,255,0.10)';
@@ -8986,7 +9011,7 @@ function renderGlobalOverlays(): void {
         const ix = px + pad;
         const iw = panelW - pad * 2;
         const selected = (uiOverlay.listIndex ?? 0) === i;
-        const isHoverRow = (uiOverlay as any).hoverDnDIndex === i;
+        const isHoverRow = uiOverlay.hoverDnDIndex === i;
         ctx.fillStyle = selected ? 'rgba(255,255,255,0.12)' : (isHoverRow ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.25)');
         ctx.fillRect(ix, iy, iw, rowH - 4);
         ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 0.5, iw - 1, rowH - 4 - 1);
@@ -9048,7 +9073,7 @@ function renderGlobalOverlays(): void {
       const saveX = px + panelW - pad - bw * 2 - gap;
       const cancelX = px + panelW - pad - bw;
       // Save
-      const saveHover = (uiOverlay as any).hoverDnDBtn === 'save';
+      const saveHover = uiOverlay.hoverDnDBtn === 'save';
       ctx.fillStyle = saveHover ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.10)';
       ctx.fillRect(saveX, by, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(saveX, by, bw, bh);
@@ -9056,7 +9081,7 @@ function renderGlobalOverlays(): void {
       ctx.fillText('Save', saveX + bw / 2, by + bh / 2 + 0.5);
       overlayHotspots.push({ kind: 'btn', index: 0, x: saveX, y: by, w: bw, h: bh });
       // Cancel
-      const cancelHover = (uiOverlay as any).hoverDnDBtn === 'cancel';
+      const cancelHover = uiOverlay.hoverDnDBtn === 'cancel';
       ctx.fillStyle = cancelHover ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.10)';
       ctx.fillRect(cancelX, by, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(cancelX, by, bw, bh);
@@ -9408,7 +9433,7 @@ function renderGlobalOverlays(): void {
       const bw = 110, bh = 28, gap = 12;
       const by = py + panelH - pad - bh;
       // Layout: [Play] [Load] [Cancel] when not in editor; otherwise [Load] [Cancel]
-      const isEditor = (gameState as any) === 'levelEditor';
+      const isEditor = gameState === 'levelEditor';
       const btnCount = isEditor ? 2 : 3;
       const loadX = isEditor ? (px + panelW - pad - bw * 2 - gap) : (px + panelW - pad - bw * 3 - gap * 2);
       const playX = isEditor ? -1 : (px + panelW - pad - bw * 2 - gap);
@@ -10476,6 +10501,10 @@ window.addEventListener('keydown', (e) => {
 // for that frame — the visual glitch of a frozen frame is far better than a tunnelled ball.
 const MAX_DT_S = 0.1;
 
+// rAF handle — stored so the loop can be cancelled (e.g., in tests or when
+// the page is torn down).  G4-06
+let rafHandle: number = 0;
+
 function loop(t: number) {
   const rawDt = (t - lastTime) / 1000;
   lastTime = t;
@@ -10486,9 +10515,18 @@ function loop(t: number) {
   }
   // Always redraw so the canvas isn't stale after returning from background.
   draw();
-  requestAnimationFrame(loop);
+  rafHandle = requestAnimationFrame(loop);
 }
-requestAnimationFrame(loop);
+
+/** Stop the game loop.  Safe to call multiple times. */
+function cancelGameLoop(): void {
+  if (rafHandle !== 0) {
+    cancelAnimationFrame(rafHandle);
+    rafHandle = 0;
+  }
+}
+
+rafHandle = requestAnimationFrame(loop);
 
 // Load level JSON and init positions (run once on startup)
 async function loadLevel(path: string) {
@@ -10555,7 +10593,6 @@ async function loadLevel(path: string) {
   ball.x = lvl.tee.x; ball.y = lvl.tee.y; ball.vx = 0; ball.vy = 0; ball.moving = false;
   hole.x = lvl.cup.x; hole.y = lvl.cup.y; (hole as any).r = lvl.cup.r;
   strokes = 0;
-  gameState = 'play';
   // Update current level tracking and fetch best score (course mode only)
   currentLevelPath = path;
   bestScoreForCurrentLevel = null;
@@ -10575,9 +10612,13 @@ async function loadLevel(path: string) {
       // Clamp course info to a one-hole session
       courseInfo = { index: 1, total: 1, par: lvl.par, title: lvl.course.title };
       coursePars = [lvl.par];
-      courseScores = [];
-    courseTimes = [];
-    courseStartMs = null;
+      // Only wipe accumulated scores on a genuine fresh start, not on retry (G4-04).
+      if (freshStart) {
+        courseScores = [];
+        courseTimes = [];
+        courseStartMs = null;
+      }
+      freshStart = false;
     }
   }
   preShot = { x: ball.x, y: ball.y };
@@ -10606,6 +10647,8 @@ async function loadLevel(path: string) {
     }
     if (!fixed) break;
   }
+  // All level data is now applied — transition to play state (G4-01).
+  gameState = 'play';
 }
 
 function snapDecorationsToTable(): void {
@@ -10696,14 +10739,16 @@ async function boot() {
         const data = (await res.json()) as { levels: string[] };
         if (Array.isArray(data.levels) && data.levels.length > 0) {
           levelPaths = data.levels;
-      activeCourseId = null;
+          activeCourseId = null;
+          // Fresh course loaded from file — reset accumulated session state (G4-05).
+          freshStart = true;
+          courseScores = [];
+          courseTimes = [];
+          courseStartMs = null;
         }
       }
     }
   } catch {}
-  courseScores = [];
-    courseTimes = [];
-    courseStartMs = null;
   currentLevelIndex = 0;
   // Stay on main menu; optionally warm the first level in the background
   preloadLevelByIndex(0);
@@ -10774,6 +10819,7 @@ window.addEventListener('keydown', (e) => {
       return;
     }
     if (e.code === 'Escape') {
+      uiOverlay = { kind: 'none' }; // Clear any open overlay when leaving course screen (G4-14).
       gameState = 'menu';
       e.preventDefault();
       return;
@@ -10834,6 +10880,33 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       return;
     }
+    if (e.code === 'KeyE' && filteredUserLevelsList.length > 0) {
+      void editUserLevel(filteredUserLevelsList[selectedUserLevelIndex]);
+      e.preventDefault();
+      return;
+    }
+    if (e.code === 'Delete' && filteredUserLevelsList.length > 0) {
+      void deleteUserLevel(filteredUserLevelsList[selectedUserLevelIndex]);
+      e.preventDefault();
+      return;
+    }
+    if (e.code === 'KeyD' && filteredUserLevelsList.length > 0) {
+      void duplicateUserLevel(filteredUserLevelsList[selectedUserLevelIndex]);
+      e.preventDefault();
+      return;
+    }
+    if (e.code === 'Slash') {
+      // Open search prompt
+      (async () => {
+        const query = await showUiPrompt('Search levels by name or author:', levelSearchQuery, 'Search Levels');
+        if (query !== null) {
+          levelSearchQuery = query;
+          applyLevelFilters();
+        }
+      })();
+      e.preventDefault();
+      return;
+    }
     if (e.code === 'Escape') {
       gameState = 'course';
       e.preventDefault();
@@ -10846,52 +10919,22 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape') { gameState = 'menu'; }
     return;
   }
-  // Legacy userLevels handlers (keeping E and Delete keys)
-  if (gameState === 'userLevels') {
-    if (e.code === 'KeyE' && filteredUserLevelsList.length > 0) {
-      void editUserLevel(filteredUserLevelsList[selectedUserLevelIndex]);
-      e.preventDefault();
-    }
-    if (e.code === 'Delete' && filteredUserLevelsList.length > 0) {
-      void deleteUserLevel(filteredUserLevelsList[selectedUserLevelIndex]);
-      e.preventDefault();
-    }
-    if (e.code === 'KeyD' && filteredUserLevelsList.length > 0) {
-      void duplicateUserLevel(filteredUserLevelsList[selectedUserLevelIndex]);
-      e.preventDefault();
-    }
-    if (e.code === 'Slash') {
-      // Open search prompt
-      (async () => {
-        const query = await showUiPrompt('Search levels by name or author:', levelSearchQuery, 'Search Levels');
-        if (query !== null) {
-          levelSearchQuery = query;
-          applyLevelFilters();
-        }
-      })();
-      e.preventDefault();
-    }
-    if (e.code === 'Escape') {
-      gameState = 'course';
-      e.preventDefault();
-    }
-    return;
-  }
   if (gameState === 'sunk') {
     // Space: Replay current hole (single-level or course)
     if (e.code === 'Space') {
       e.preventDefault();
       // Clear any pending summary timer and stay off the banner
       if (summaryTimer !== null) { clearTimeout(summaryTimer); summaryTimer = null; }
-      gameState = 'play';
+      // Await the load so gameState transitions to 'play' only once level data
+      // is fully applied (G4-02).  loadLevel() sets gameState = 'play' on success.
       if (singleLevelMode) {
         if (currentLevelPath) {
-          loadLevel(currentLevelPath).catch(console.error);
+          void loadLevel(currentLevelPath).catch(console.error);
         } else {
-          loadLevelByIndex(currentLevelIndex).catch(console.error);
+          void loadLevelByIndex(currentLevelIndex).catch(console.error);
         }
       } else {
-        loadLevelByIndex(currentLevelIndex).catch(console.error);
+        void loadLevelByIndex(currentLevelIndex).catch(console.error);
         preloadLevelByIndex(currentLevelIndex + 1);
       }
       return;

@@ -76,7 +76,9 @@ export class UsersStore {
     try {
       const doc: UsersDoc = { version: 1, users: this.users };
       localStorage.setItem(LS_KEY, JSON.stringify(doc));
-    } catch {}
+    } catch (err) {
+      console.error('[UsersStore] Failed to save to localStorage:', err);
+    }
   }
 
   private countEnabledAdmins(): number {
@@ -95,7 +97,14 @@ export class UsersStore {
     }
   }
 
-  getAll(): UserRecord[] { return deepClone(this.users).sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
+  getAll(): UserRecord[] {
+    return deepClone(this.users).sort((a, b) => {
+      const byDate = a.createdAt.localeCompare(b.createdAt);
+      if (byDate !== 0) return byDate;
+      // Secondary sort by id for stable ordering when createdAt values are equal
+      return a.id.localeCompare(b.id);
+    });
+  }
 
   addUser(name: string, role: UserRole = 'user'): UserRecord {
     const n = (name || '').trim();
@@ -133,11 +142,8 @@ export class UsersStore {
     const u = this.users.find(u => u.id === id);
     if (!u) throw new Error('User not found');
     if (u.role === 'admin') {
-      // Demote
+      // Demote: guard against removing the last enabled admin
       if (this.countEnabledAdmins() <= 1) throw new Error('Cannot demote the last enabled admin');
-      if (currentActiveId && u.id === currentActiveId && this.countEnabledAdmins() <= 1) {
-        throw new Error('Cannot self-demote when you are the last enabled admin');
-      }
       u.role = 'user';
     } else {
       u.role = 'admin';

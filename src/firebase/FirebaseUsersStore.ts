@@ -66,9 +66,9 @@ export class FirebaseUsersStore {
       await this.ensureAdminInvariant();
       
       // Set up real-time listener
-      this.unsubscribe = FirebaseDatabase.onUsersChange((fbUsers) => {
+      this.unsubscribe = FirebaseDatabase.onUsersChange(async (fbUsers) => {
         this.users = fbUsers.map(fromFirebaseUser);
-        void this.ensureAdminInvariant();
+        await this.ensureAdminInvariant().catch(err => console.error('ensureAdminInvariant failed:', err));
       });
 
       this.initialized = true;

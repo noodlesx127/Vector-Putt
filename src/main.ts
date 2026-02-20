@@ -9,19 +9,10 @@ import { LruCache } from './LruCache';
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 
-// Dev detection helper (Vite env first, then localhost heuristics)
+// Dev detection helper — uses import.meta.env.DEV directly so Vite can
+// dead-code-eliminate dev-only paths in production bundles (G4-13).
 function isDevBuild(): boolean {
-  const envDev = (import.meta as any)?.env?.DEV;
-  if (typeof envDev === 'boolean') return envDev;
-  if (typeof envDev === 'string') return envDev === 'true';
-  try {
-    const h = window.location.hostname;
-    const p = window.location.port;
-    return h === 'localhost' || h === '127.0.0.1' || p === '5173';
-  } catch {
-    return false;
-  }
-
+  return import.meta.env.DEV === true;
 }
 
 // Course thumbnails (generated from first level in the course)
@@ -765,8 +756,7 @@ function handleOverlayKey(e: KeyboardEvent) {
     if (e.code === 'Escape') { uiOverlay.resolve?.(null); uiOverlay = { kind: 'none' }; return; }
   }
 }
-// Use capture phase so we intercept before other global handlers
-window.addEventListener('keydown', handleOverlayKey, true);
+// handleOverlayKey is called via handleGlobalKeyDown (registered once at bottom of file)
 
 // Swallow keyup/keypress when an overlay is active so other global handlers don't fire
 function swallowOverlayKey(e: KeyboardEvent) {
@@ -5610,8 +5600,7 @@ function handleDevPreviewToggle(e: KeyboardEvent) {
     try { console.log(`[DEV] Bank-shot preview: ${debugPathPreview ? 'ON' : 'OFF'}`); } catch {}
   }
 }
-window.addEventListener('keydown', handleDevPreviewToggle);
-document.addEventListener('keydown', handleDevPreviewToggle);
+// handleDevPreviewToggle is called via handleGlobalKeyDown (registered once at bottom of file)
 // Also listen on canvas and for keyup/keypress variants to improve capture during drags
 canvas.addEventListener('keydown', handleDevPreviewToggle as any);
 window.addEventListener('keyup', (e) => handleDevPreviewToggle(e as any));
@@ -5626,9 +5615,8 @@ function devLogAnyB(e: KeyboardEvent) {
     try { console.log('[DEV] key event for B received:', e.type); } catch {}
   }
 }
-window.addEventListener('keydown', devLogAnyB);
+// devLogAnyB keydown is called via handleGlobalKeyDown; keep only the keyup for extra diagnostics
 window.addEventListener('keyup', devLogAnyB);
-document.addEventListener('keydown', devLogAnyB);
 
 // Level Editor keyboard shortcuts: delegated to levelEditor module
 function handleLevelEditorKeys(e: KeyboardEvent) {
@@ -5715,7 +5703,7 @@ function handleLevelEditorKeys(e: KeyboardEvent) {
   };
   levelEditor.handleKeyDown(e, editorEnv);
 }
-window.addEventListener('keydown', handleLevelEditorKeys);
+// handleLevelEditorKeys is called via handleGlobalKeyDown (registered once at bottom of file)
 
 // Username input handling (menu only)
 function handleNameEditKey(e: KeyboardEvent) {
@@ -5741,7 +5729,7 @@ function handleNameEditKey(e: KeyboardEvent) {
     return;
   }
 }
-window.addEventListener('keydown', handleNameEditKey);
+// handleNameEditKey is called via handleGlobalKeyDown (registered once at bottom of file)
 
 // Admin-only: open Users UI with Shift+F after Start (not on Main Menu)
 function handleAdminUsersShortcut(e: KeyboardEvent) {
@@ -5759,7 +5747,7 @@ function handleAdminUsersShortcut(e: KeyboardEvent) {
   gameState = 'adminMenu';
   try { e.preventDefault(); } catch {}
 }
-window.addEventListener('keydown', handleAdminUsersShortcut);
+// handleAdminUsersShortcut is called via handleGlobalKeyDown (registered once at bottom of file)
 
 // Users Admin: inline search typing handler
 function handleUsersSearchKey(e: KeyboardEvent) {
@@ -5796,7 +5784,7 @@ function handleUsersSearchKey(e: KeyboardEvent) {
     return;
   }
 }
-window.addEventListener('keydown', handleUsersSearchKey);
+// handleUsersSearchKey is called via handleGlobalKeyDown (registered once at bottom of file)
 
 // Hover handling for Pause overlay buttons
 canvas.addEventListener('mousemove', (e) => {
@@ -10474,8 +10462,9 @@ function testOverlay() {
   }
 }
 
-// Add test key handler
-window.addEventListener('keydown', (e) => {
+// Dev-only: Shift+T test overlay key handler (called via handleGlobalKeyDown)
+function handleTestOverlayKey(e: KeyboardEvent): void {
+  if (!import.meta.env.DEV) return;
   // Press Shift+T to test overlay rendering (avoid conflicts while typing names)
   const activeEl = (document && document.activeElement) as HTMLElement | null;
   const isTyping = !!activeEl && (
@@ -10493,12 +10482,11 @@ window.addEventListener('keydown', (e) => {
     if (isDevBuild()) { console.log('Shift+T pressed, showing test overlay'); }
     testOverlay();
   }
-});
+}
 
-// Maximum physics step in seconds. Clamp is intentionally tight (100 ms) so that resuming
+// Maximum physics step in seconds — dt is clamped to this value so that resuming
 // from a background tab never causes ball tunnelling through walls (G4-07).
-// When the gap exceeds this threshold we still advance lastTime but skip the physics update
-// for that frame — the visual glitch of a frozen frame is far better than a tunnelled ball.
+// Physics always runs each frame; large gaps are simply capped at 100 ms.
 const MAX_DT_S = 0.1;
 
 // rAF handle — stored so the loop can be cancelled (e.g., in tests or when
@@ -10508,11 +10496,9 @@ let rafHandle: number = 0;
 function loop(t: number) {
   const rawDt = (t - lastTime) / 1000;
   lastTime = t;
-  // Skip physics on the first frame after a large pause (e.g., tab backgrounded) to prevent
-  // the ball from teleporting through geometry.
-  if (rawDt <= MAX_DT_S) {
-    update(rawDt);
-  }
+  // Clamp dt to MAX_DT_S so large pauses (e.g., tab backgrounded) never cause
+  // the ball to tunnel through geometry. Physics always advances every frame.
+  update(Math.min(rawDt, MAX_DT_S));
   // Always redraw so the canvas isn't stale after returning from background.
   draw();
   rafHandle = requestAnimationFrame(loop);
@@ -10757,7 +10743,7 @@ async function boot() {
 boot().catch(console.error);
 
 // Restart flow after sink
-window.addEventListener('keydown', (e) => {
+function handleGameStateKeyDown(e: KeyboardEvent): void {
   // Return to Level Editor when testing levels
   if (gameState === 'play' && isTestingLevel && e.code === 'Escape') {
     returnToEditor();
@@ -10983,4 +10969,20 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
-});
+}
+
+// Single consolidated keydown listener — capture phase so overlay intercepts first.
+// All individual window keydown registrations have been removed and replaced with
+// calls here (Issue fix: consolidate keydown listeners).
+function handleGlobalKeyDown(e: KeyboardEvent): void {
+  handleOverlayKey(e);        // overlay must run first (was capture)
+  handleDevPreviewToggle(e);  // dev only
+  devLogAnyB(e);              // dev only
+  handleTestOverlayKey(e);    // dev only
+  handleLevelEditorKeys(e);
+  handleNameEditKey(e);
+  handleAdminUsersShortcut(e);
+  handleUsersSearchKey(e);
+  handleGameStateKeyDown(e);
+}
+window.addEventListener('keydown', handleGlobalKeyDown, true);

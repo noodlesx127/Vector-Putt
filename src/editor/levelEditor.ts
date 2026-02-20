@@ -1421,16 +1421,10 @@ class LevelEditorImpl implements LevelEditor {
         // Use the potentially updated courseData returned from the overlay
         const updated = (result as any).courseData || courseData;
         try {
-          console.log('CourseEditor: Saving course', {
-            id: updated.id,
-            title: updated.title,
-            levelIds: updated.levelIds
-          });
           await firebaseCourseStore.updateCourse(updated.id, {
             title: updated.title,
             levelIds: Array.isArray(updated.levelIds) ? [...updated.levelIds] : []
           } as any);
-          console.log('CourseEditor: Save complete for course', updated.id);
           env.showToast('Course saved');
         } catch (e: unknown) {
           const msg = e instanceof Error ? e.message : String(e);
@@ -6776,7 +6770,6 @@ class LevelEditorImpl implements LevelEditor {
 
     const chosenItem: any = chosen as any;
     const le: FirebaseLevelEntry = (chosenItem && chosenItem.value) ? chosenItem.value : (chosen as FirebaseLevelEntry);
-    console.log('Editor load: selected level', { id: (le as any)?.name, title: (le as any)?.title, user: username, filter: filterValue });
     
     // Load level data
     let levelData: any = (le as any)?.data ?? (chosenItem && chosenItem.value ? chosenItem.value.data : undefined);
@@ -6792,7 +6785,6 @@ class LevelEditorImpl implements LevelEditor {
 
     if (!levelData || typeof levelData !== 'object') {
       // Fallback: fetch the full level by ID from Firebase
-      console.log('Editor load: fetching by id', le.name);
       let fetched = await firebaseLevelStore.loadLevel(le.name, username);
       if (!fetched && isAdmin) {
         // Admin fallback: try without user scope
@@ -6802,7 +6794,6 @@ class LevelEditorImpl implements LevelEditor {
         env.showToast('Failed to load level data');
         return;
       }
-      console.log('Editor load: fetched level OK', { id: le.name });
       levelData = fetched;
     }
 

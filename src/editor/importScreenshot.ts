@@ -188,14 +188,12 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
       console.error('importLevelFromScreenshot [file-read]: file is empty (0 bytes)');
       return null;
     }
-    console.log('Starting screenshot import...');
     img = await readImageFile(file);
     // L5-10: Ensure the image decoded successfully and has real dimensions
     if (!img.naturalWidth || !img.naturalHeight) {
       console.error('importLevelFromScreenshot [file-read]: image decoded but has zero dimensions', img.naturalWidth, img.naturalHeight);
       return null;
     }
-    console.log(`Original image: ${img.width}x${img.height}`);
   } catch (e: unknown) {
     console.error('importLevelFromScreenshot [file-read]: failed to read or decode image file', e);
     return null;
@@ -207,7 +205,6 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
   try {
     const offscreen = drawToOffscreen(img, opts.targetWidth, opts.targetHeight);
     canvas = offscreen.canvas;
-    console.log(`Canvas size: ${canvas.width}x${canvas.height}`);
     imgData = offscreen.ctx.getImageData(0, 0, canvas.width, canvas.height);
     await yieldToMain(); // Yield after expensive getImageData
   } catch (e: unknown) {
@@ -225,7 +222,6 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
   let localFair: { x: number; y: number; w: number; h: number };
   try {
     // 1) Rough green (fairway) segmentation to find playfield bounds
-    console.log('Finding fairway bounds...');
     const fairBB = findGreenBoundingBox(imgData);
     // L5-11: Distinguish "no green detected" (fallback) from a real detection
     if (!fairBB) {
@@ -237,11 +233,9 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
       console.error('importLevelFromScreenshot [contour]: expandOrFallback returned non-positive dimensions', fairway);
       return null;
     }
-    console.log(`Fairway: ${fairway.w}x${fairway.h} at (${fairway.x}, ${fairway.y})`);
     await yieldToMain();
 
     // 2) Segment colors (HSV) → binary masks within the fairway region
-    console.log('Segmenting colors...');
     thresholds = buildDefaultThresholds();
     // Process on a cropped fairway image for performance
     fairImg = cropImageData(imgData, fairway);
@@ -260,7 +254,6 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
     await yieldToMain(); // Yield after wall segmentation
 
     // 3) Contour tracing per mask → polygons
-    console.log('Tracing contours...');
     const gridSize = Math.max(2, Math.min(100, Math.round(opts.gridSize || 20)));
     const simplifyEps = Math.max(1.5, Math.min(10, gridSize * 0.15));
     // Walls need gentler simplification and finer snap to preserve beveled/rounded shapes
@@ -293,7 +286,6 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
     };
 
     wallsPoly = await toWallPolys(masksWalls.walls, wallImg.width, wallImg.height, wallRect.x, wallRect.y);
-    console.log(`Found ${wallsPoly.length} wall polygons`);
     await yieldToMain();
 
     // Drop the outer perimeter wall polygon that spans the entire fairway bbox (we don't support holes in polys)
@@ -312,15 +304,12 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
     const greenDrop = (poly: { points: number[] }) =>
       estimateGreenFractionInPolygon(imgData, poly.points, thresholds, Math.max(5, Math.round(Math.min(gridSize, 12))), 1800) >= 0.8;
     wallsPoly = wallsPoly.filter((p: { points: number[] }) => !greenDrop(p));
-    console.log(`After filtering: ${wallsPoly.length} wall polygons`);
     await yieldToMain();
 
     sandPoly = await toPolys(masksFW.sand, fairImg.width, fairImg.height, fairway.x, fairway.y);
-    console.log(`Found ${sandPoly.length} sand polygons`);
     await yieldToMain();
 
     waterPoly = await toPolys(masksFW.water, fairImg.width, fairImg.height, fairway.x, fairway.y);
-    console.log(`Found ${waterPoly.length} water polygons`);
     await yieldToMain();
 
     const minPolyArea = Math.max(100, Math.round(gridSize * gridSize * 0.8));
@@ -339,7 +328,6 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
   // Phase 4: Feature classification (cup/tee detection & level assembly)
   try {
     // 4) Cup detection (dark circular blob) inside fairway with simple fallback
-    console.log('Detecting cup...');
     const cupLocal = detectCup(fairImg, localFair);
     const cupDetectedCandidate = cupLocal ? { x: cupLocal.x + fairway.x, y: cupLocal.y + fairway.y, r: cupLocal.r } : null;
     const cup = cupDetectedCandidate || {
@@ -357,7 +345,6 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
     };
 
     // Compose LevelData draft
-    console.log('Composing level data...');
     const level: LevelData = {
       canvas: { width: canvas.width, height: canvas.height },
       course: { index: 1, total: 1, title: 'Imported Level' },
@@ -391,7 +378,6 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
       fairway
     };
 
-    console.log('Screenshot import completed successfully');
     return level;
   } catch (e: unknown) {
     console.error('importLevelFromScreenshot [classify]: failed during cup detection or level assembly', e);
@@ -974,7 +960,6 @@ function estimateGreenFractionInPolygon(
 
 // Convert manual annotations to LevelData
 export function importLevelFromAnnotations(annotations: AnnotationData, opts: AnnotationOptions): LevelData {
-  console.log('Converting annotations to level data...');
   // Compute scale from source (annotation canvas) to target level size
   const srcW = Math.max(1, Math.round(opts.sourceWidth || opts.targetWidth));
   const srcH = Math.max(1, Math.round(opts.sourceHeight || opts.targetHeight));
@@ -1339,16 +1324,6 @@ export function importLevelFromAnnotations(annotations: AnnotationData, opts: An
     };
   }
   
-  console.log('Annotation conversion complete:', {
-    walls: level.wallsPoly.length,
-    water: level.waterPoly.length,
-    sand: level.sandPoly.length,
-    hills: level.hills.length,
-    posts: level.posts.length,
-    hasTee: !!annotations.tee,
-    hasCup: !!annotations.cup,
-    hasFairway: !!annotations.fairway
-  });
   
   return level;
 }

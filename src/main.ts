@@ -2222,12 +2222,9 @@ function clampToFairway(x: number, y: number): { x: number; y: number } {
 }
 
 // Boot-time dev diagnostics
-try {
-  const rawEnv = (import.meta as any)?.env?.DEV;
-  if ((import.meta as any)?.env?.DEV) {
-    console.log(`[DEV] App boot. import.meta.env.DEV(raw)=${rawEnv} | computedDev=${isDevBuild()}`);
-  }
-} catch {}
+if (import.meta.env.DEV) {
+  console.log(`[DEV] App boot. isDevBuild()=${isDevBuild()}`);
+}
 
 // Fixed logical size
 const WIDTH = canvas.width;
@@ -5698,7 +5695,7 @@ function handleDevPreviewToggle(e: KeyboardEvent): void {
   const key = e.key;
   if (key === 'b' || key === 'B') {
     debugPathPreview = !debugPathPreview;
-    if (isDevBuild()) { console.log(`[DEV] Bank-shot preview: ${debugPathPreview ? 'ON' : 'OFF'}`); }
+    if (import.meta.env.DEV) { console.log(`[DEV] Bank-shot preview: ${debugPathPreview ? 'ON' : 'OFF'}`); }
   }
 }
 // handleDevPreviewToggle is called via handleGlobalKeyDown (registered once at bottom of file)
@@ -5710,10 +5707,10 @@ canvas.addEventListener('keypress', (e) => handleDevPreviewToggle(e as any));
 
 // Lightweight diagnostic for any key B receipt (dev only)
 function devLogAnyB(e: KeyboardEvent): void {
-  if (!isDevBuild()) return;
+  if (!import.meta.env.DEV) return;
   const k = (e.key || '').toLowerCase();
   if (k === 'b') {
-    try { console.log('[DEV] key event for B received:', e.type); } catch {}
+    if (import.meta.env.DEV) console.log('[DEV] key event for B received:', e.type);
   }
 }
 // devLogAnyB keydown is called via handleGlobalKeyDown; keep only the keyup for extra diagnostics
@@ -10971,10 +10968,10 @@ function handleGlobalKeyDown(e: KeyboardEvent): void {
   handleDevPreviewToggle(e);
 
   // Dev-only: log B key receipt
-  if (isDevBuild()) {
+  if (import.meta.env.DEV) {
     const k = (e.key || '').toLowerCase();
     if (k === 'b') {
-      try { console.log('[DEV] key event for B received:', e.type); } catch {}
+      if (import.meta.env.DEV) console.log('[DEV] key event for B received:', e.type);
     }
   }
 

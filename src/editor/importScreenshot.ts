@@ -445,11 +445,15 @@ export function rgbToHsv(r: number, g: number, b: number): { h: number; s: numbe
   const d = max - min;
   let h = 0;
   if (d !== 0) {
-    switch (max) {
-      case r: h = ((g - b) / d + (g < b ? 6 : 0)); break;
-      case g: h = (b - r) / d + 2; break;
-      case b: h = (r - g) / d + 4; break;
-      default: break;
+    const which: 'r' | 'g' | 'b' = max === r ? 'r' : max === g ? 'g' : 'b';
+    switch (which) {
+      case 'r': h = ((g - b) / d + (g < b ? 6 : 0)); break;
+      case 'g': h = (b - r) / d + 2; break;
+      case 'b': h = (r - g) / d + 4; break;
+      default: {
+        const _exhaustive: never = which;
+        throw new Error(`Unhandled case: ${String(_exhaustive)}`);
+      }
     }
     h /= 6;
   }

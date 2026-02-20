@@ -23,7 +23,6 @@ export class FirebaseManager {
     if (this.initialized) return;
 
     try {
-      console.log('Initializing Firebase services...');
       // Preflight: verify database connectivity (mocks may force rejection in tests)
       await Promise.all([
         FirebaseDatabase.getLevels(),
@@ -41,7 +40,6 @@ export class FirebaseManager {
       ]);
 
       this.initialized = true;
-      console.log('Firebase services initialized successfully');
 
     } catch (error) {
       console.error('Failed to initialize Firebase services:', error);

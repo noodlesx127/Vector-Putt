@@ -129,16 +129,18 @@ export async function getUserLevelsDirectory(username: string): Promise<FileSyst
 /**
  * Save level data to the local filesystem using the File System Access API.
  * Falls back to a browser download if the API is not supported.
- * Returns `true` on success, `false` on failure (the error is logged but not re-thrown).
- * Callers should check the return value and surface a failure to the user when `false`.
+ *
+ * @throws {AbortError} When the user cancels the file picker (caller should silently ignore).
+ * @throws {Error} On any other failure (caller should surface this to the user, e.g. via toast).
  */
 export async function saveLevelToFilesystem(
   levelData: any,
   filename: string,
   options: FileSystemOptions = {}
-): Promise<boolean> {
+): Promise<void> {
   if (!isFileSystemAccessSupported()) {
-    return saveLevelAsDownload(levelData, filename);
+    saveLevelAsDownload(levelData, filename);
+    return;
   }
 
   try {
@@ -161,7 +163,6 @@ export async function saveLevelToFilesystem(
       const writable = await fileHandle.createWritable();
       await writable.write(JSON.stringify(levelData, null, 2));
       await writable.close();
-      return true;
     } else {
       // Save to User_Levels/<username>/
       const fileName = filename.endsWith('.json') ? filename : `${filename}.json`;
@@ -169,23 +170,22 @@ export async function saveLevelToFilesystem(
       const writable = await fileHandle.createWritable();
       await writable.write(JSON.stringify(levelData, null, 2));
       await writable.close();
-      return true;
     }
   } catch (error: unknown) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw error;
+    }
     const msg = error instanceof Error ? error.message : String(error);
-    console.error('saveLevelToFilesystem: failed to save to filesystem:', msg);
-    return false;
+    throw new Error(msg);
   }
 }
 
 /**
  * Save level data as a browser download (anchor-click fallback).
- * Returns `true` on success, `false` if the download trigger threw.
- * Callers should check the return value and surface a failure to the user when `false`.
  *
- * @throws Never — errors are caught internally and reflected in the return value.
+ * @throws {Error} If the download trigger throws (caller should surface this to the user).
  */
-export function saveLevelAsDownload(levelData: any, filename: string): boolean {
+export function saveLevelAsDownload(levelData: any, filename: string): void {
   try {
     const blob = new Blob([JSON.stringify(levelData, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -196,11 +196,8 @@ export function saveLevelAsDownload(levelData: any, filename: string): boolean {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    return true;
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    console.error('saveLevelAsDownload: failed to download level:', msg);
-    return false;
+    throw error instanceof Error ? error : new Error(String(error));
   }
 }
 

@@ -701,8 +701,8 @@ export async function traceContoursAsync(mask: Uint8Array, width: number, height
       let cx = x, cy = y;
       let prevDir = 0; // previous direction index
       const contour: Array<{ x: number; y: number }> = [];
-      // L5-18: Cap safety counter to prevent main-thread blocking on large images
-      let safety = Math.min(width * height, 10_000);
+      // Cap safety counter to prevent main-thread blocking on large images
+      let safety = Math.min(width * height, 50_000);
       while (safety-- > 0) {
         contour.push({ x: cx, y: cy });
         visited[idx(cx, cy)] = 1;
@@ -756,8 +756,8 @@ export function traceContours(mask: Uint8Array, width: number, height: number, m
       let cx = x, cy = y;
       let prevDir = 0; // previous direction index
       const contour: Array<{ x: number; y: number }> = [];
-      // L5-18: Cap safety counter to prevent main-thread blocking on large images
-      let safety = Math.min(width * height, 10_000);
+      // Cap safety counter to prevent main-thread blocking on large images
+      let safety = Math.min(width * height, 50_000);
       while (safety-- > 0) {
         contour.push({ x: cx, y: cy });
         visited[idx(cx, cy)] = 1;

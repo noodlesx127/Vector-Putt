@@ -22,7 +22,7 @@ export class FirebaseSettingsStore {
     try {
       // Check cache first
       if (this.cachedSettings.has(userId)) {
-        return this.cachedSettings.get(userId)!;
+        return this.cachedSettings.get(userId) ?? { volume: 0.7, muted: false };
       }
 
       // Load from Firebase
@@ -138,8 +138,6 @@ export class FirebaseSettingsStore {
       localStorage.removeItem('vp.volume');
       localStorage.removeItem('vp.muted');
       localStorage.removeItem('vp.lastUsername');
-      
-      console.log('Migrated user settings to Firebase successfully');
 
     } catch (error) {
       console.error('Failed to migrate settings from localStorage:', error);

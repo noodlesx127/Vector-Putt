@@ -27,9 +27,9 @@ export class FirebaseCourseStore {
         .map(c => ({
           id: c.id,
           title: c.title || 'Untitled Course',
-          levelIds: Array.isArray((c as any).levelIds) ? (c as any).levelIds : [],
-          isPublic: (c as any).isPublic,
-          lastModified: (c as any).lastModified,
+          levelIds: Array.isArray(c.levelIds) ? c.levelIds : [],
+          isPublic: c.isPublic,
+          lastModified: c.lastModified,
         }))
         .sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
     } catch (e) {
@@ -45,15 +45,15 @@ export class FirebaseCourseStore {
       createdAt: Date.now(),
       lastModified: Date.now(),
       isPublic,
-    } as any;
+    };
     const id = await FirebaseDatabase.saveCourse(course);
     this.cachedCourses.set(id, { id, ...course });
     return id;
   }
 
   async updateCourse(courseId: string, updates: Partial<FirebaseCourse>): Promise<void> {
-    await FirebaseDatabase.updateCourse(courseId, updates as any);
-    const existing = this.cachedCourses.get(courseId) || ({ id: courseId } as any);
+    await FirebaseDatabase.updateCourse(courseId, updates);
+    const existing = this.cachedCourses.get(courseId) ?? ({ id: courseId, title: '', levelIds: [], createdAt: 0, lastModified: 0 } satisfies FirebaseCourse);
     const merged = { ...existing, ...updates, lastModified: Date.now() } as FirebaseCourse;
     this.cachedCourses.set(courseId, merged);
   }

@@ -63,12 +63,12 @@ export class FirebaseUsersStore {
       const firebaseUsers = await FirebaseDatabase.getUsers();
       this.users = firebaseUsers.map(fromFirebaseUser);
       
-      this.ensureAdminInvariant();
+      await this.ensureAdminInvariant();
       
       // Set up real-time listener
       this.unsubscribe = FirebaseDatabase.onUsersChange((fbUsers) => {
         this.users = fbUsers.map(fromFirebaseUser);
-        this.ensureAdminInvariant();
+        void this.ensureAdminInvariant();
       });
 
       this.initialized = true;
@@ -158,8 +158,8 @@ export class FirebaseUsersStore {
         createdAt: nowIso()
       };
 
-      // Update local cache (will be updated by listener too)
-      this.users.push(userRecord);
+      // Local cache will be updated by the real-time listener.
+      // Do NOT optimistically push here — the push-key is only valid after Firebase assigns it.
       
       return deepClone(userRecord);
     } catch (error) {
@@ -170,21 +170,26 @@ export class FirebaseUsersStore {
 
   async removeUser(id: string): Promise<void> {
     const idx = this.users.findIndex(u => u.id === id);
-    if (idx < 0) return;
 
-    const user = this.users[idx];
-    const wasAdmin = user.role === 'admin' && user.enabled;
-    
-    if (wasAdmin && this.countEnabledAdmins() <= 1) {
-      throw new Error('Cannot remove the last enabled admin');
+    // If the user is in the local cache, apply the last-admin guard.
+    // If the user is NOT in the cache (e.g. addUser result not yet reflected by listener),
+    // we still delegate to the database — it is the source of truth.
+    if (idx >= 0) {
+      const user = this.users[idx];
+      const wasAdmin = user.role === 'admin' && user.enabled;
+      if (wasAdmin && this.countEnabledAdmins() <= 1) {
+        throw new Error('Cannot remove the last enabled admin');
+      }
     }
 
     try {
       await FirebaseDatabase.deleteUser(id);
-      
-      // Update local cache (will be updated by listener too)
-      this.users.splice(idx, 1);
-      await this.ensureAdminInvariant();
+
+      // Update local cache if present (will also be updated by listener)
+      if (idx >= 0) {
+        this.users.splice(idx, 1);
+        await this.ensureAdminInvariant();
+      }
     } catch (error) {
       console.error('Failed to remove user:', error);
       throw new Error('Failed to remove user from database');
@@ -277,7 +282,7 @@ export class FirebaseUsersStore {
       throw new Error('Invalid JSON'); 
     }
 
-    if (!doc || (doc as any).version !== 1 || !Array.isArray((doc as any).users)) {
+    if (!doc || doc.version !== 1 || !Array.isArray(doc.users)) {
       throw new Error('Unsupported users document');
     }
 
@@ -289,7 +294,7 @@ export class FirebaseUsersStore {
       // Import new users
       const importPromises: Promise<string>[] = [];
       
-      for (const raw of (doc as any).users) {
+      for (const raw of doc.users) {
         if (!raw || typeof raw.id !== 'string' || typeof raw.name !== 'string') continue;
         
         const role: UserRole = raw.role === 'admin' ? 'admin' : 'user';
@@ -343,7 +348,7 @@ export class FirebaseUsersStore {
     try {
       // Guard if localStorage is not available (e.g., some test environments)
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const ls: any = (globalThis as any).localStorage;
+      const ls = (globalThis as Record<string, unknown>)['localStorage'] as (Storage | undefined);
       if (!ls || typeof ls.getItem !== 'function') return;
 
       const raw = ls.getItem('vp.users');
@@ -355,9 +360,9 @@ export class FirebaseUsersStore {
       } catch {
         doc = null;
       }
-      if (!doc || (doc as any).version !== 1 || !Array.isArray((doc as any).users)) return;
+      if (!doc || doc.version !== 1 || !Array.isArray(doc.users)) return;
 
-      const users = (doc as any).users as UserRecord[];
+      const users = doc.users;
       const creations: Promise<unknown>[] = [];
       for (const u of users) {
         if (!u || typeof u.name !== 'string') continue;
@@ -378,10 +383,10 @@ export class FirebaseUsersStore {
         }
       }
 
-      try { await Promise.allSettled(creations); } catch {}
+      try { await Promise.allSettled(creations); } catch (err) { console.error('migrateFromLocalStorage: allSettled failed', err); }
 
       // Optionally clear legacy data to avoid repeated migrations
-      try { ls.removeItem('vp.users'); } catch {}
+      try { ls.removeItem('vp.users'); } catch (err) { console.error('migrateFromLocalStorage: removeItem failed', err); }
     } catch {
       // never throw
     }

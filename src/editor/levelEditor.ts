@@ -7014,8 +7014,13 @@ class LevelEditorImpl implements LevelEditor {
     const asciiTitle = rawTitle.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const base = asciiTitle.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_\-]/g, '') || 'level';
     const filename = `${base}.json`;
-    const ok = saveLevelAsDownload(level, filename);
-    env.showToast(ok ? `Exported ${filename}` : 'Export failed');
+    try {
+      saveLevelAsDownload(level, filename);
+      env.showToast(`Exported ${filename}`);
+    } catch (err) {
+      console.error('saveLevelAsDownload failed:', err);
+      env.showToast('Export failed');
+    }
   }
 
   async editMetadata(): Promise<void> {

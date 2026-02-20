@@ -64,6 +64,7 @@ vi.mock('../firebase/database', () => ({
 
 // Sample test data
 const sampleLevel = {
+  canvas: { width: 800, height: 600 },
   tee: { x: 100, y: 100 },
   cup: { x: 500, y: 300 },
   walls: [],

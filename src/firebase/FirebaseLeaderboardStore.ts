@@ -106,7 +106,7 @@ export class FirebaseLeaderboardStore {
   async getBoard(kind: LeaderboardKind, id: string, useCache = true): Promise<LeaderboardBoard | null> {
     const cacheKey = `${kind}:${id}`;
     if (useCache && this.boardCache.has(cacheKey)) {
-      return this.boardCache.get(cacheKey)!;
+      return this.boardCache.get(cacheKey) ?? null;
     }
     const board = await FirebaseDatabase.getLeaderboard(kind, id);
     if (board) {

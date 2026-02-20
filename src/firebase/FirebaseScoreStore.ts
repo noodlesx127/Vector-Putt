@@ -34,7 +34,7 @@ export class FirebaseScoreStore {
     try {
       // Check cache first
       if (this.cachedScores.has(userId)) {
-        return this.cachedScores.get(userId)!;
+        return this.cachedScores.get(userId) ?? {};
       }
 
       // Load from Firebase
@@ -183,8 +183,6 @@ export class FirebaseScoreStore {
       
       if (!userScores) return;
 
-      console.log('Migrating scores from localStorage to Firebase...');
-      
       const migrationPromises: Promise<void>[] = [];
       
       for (const [levelPath, scoreData] of Object.entries(userScores)) {
@@ -212,8 +210,6 @@ export class FirebaseScoreStore {
       } else {
         localStorage.setItem('vp.scores', JSON.stringify(updatedLocalScores));
       }
-      
-      console.log(`Migrated ${migrationPromises.length} scores successfully`);
 
     } catch (error) {
       console.error('Failed to migrate scores from localStorage:', error);

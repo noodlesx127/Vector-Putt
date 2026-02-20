@@ -28,6 +28,20 @@ export interface Level {
   };
 }
 
+/**
+ * Type-guard: verifies that an unknown value has the minimum required shape of a Level.
+ * Callers that access FirebaseLevel.data (typed unknown) must pass through this guard.
+ */
+function isLevel(value: unknown): value is Level {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v['canvas'] === 'object' && v['canvas'] !== null &&
+    typeof v['tee'] === 'object' && v['tee'] !== null &&
+    typeof v['cup'] === 'object' && v['cup'] !== null
+  );
+}
+
 export interface LevelEntry {
   name: string;
   title: string;
@@ -54,12 +68,10 @@ export class FirebaseLevelStore {
     const allLevels: LevelEntry[] = [];
 
     try {
-      console.log('FirebaseLevelStore.getAllLevels called with userId:', currentUserId);
-
       // Get public levels
       const publicLevels = await FirebaseDatabase.getLevels();
-      console.log('Public levels from Firebase:', publicLevels.length, publicLevels);
       for (const level of publicLevels) {
+        if (!isLevel(level.data)) continue;
         allLevels.push({
           name: level.id,
           title: level.title || 'Untitled Level',
@@ -73,11 +85,10 @@ export class FirebaseLevelStore {
       // User levels: prefer ALL users' levels when supported; otherwise fall back to current user's levels
       // This fallback keeps unit tests (which mock only getUserLevels) passing.
       let userLevelsCombined: FirebaseLevel[] = [];
-      const hasAllUserLevels = typeof (FirebaseDatabase as any).getAllUserLevels === 'function';
+      const hasAllUserLevels = typeof FirebaseDatabase.getAllUserLevels === 'function';
       if (hasAllUserLevels) {
         try {
-          userLevelsCombined = await (FirebaseDatabase as any).getAllUserLevels();
-          console.log('All user levels from Firebase (discoverable for all users):', userLevelsCombined.length);
+          userLevelsCombined = await FirebaseDatabase.getAllUserLevels();
         } catch (e) {
           console.warn('getAllUserLevels failed; falling back to getUserLevels for current user', e);
           if (currentUserId && typeof FirebaseDatabase.getUserLevels === 'function') {
@@ -87,11 +98,11 @@ export class FirebaseLevelStore {
       } else {
         if (currentUserId && typeof FirebaseDatabase.getUserLevels === 'function') {
           userLevelsCombined = await FirebaseDatabase.getUserLevels(currentUserId);
-          console.log('Using fallback user levels for current user only:', userLevelsCombined.length);
         }
       }
 
       for (const level of userLevelsCombined) {
+        if (!isLevel(level.data)) continue;
         allLevels.push({
           name: level.id,
           title: level.title || 'Untitled Level',
@@ -101,8 +112,6 @@ export class FirebaseLevelStore {
           lastModified: level.lastModified,
         });
       }
-
-      console.log('FirebaseLevelStore.getAllLevels returning', allLevels.length, 'total levels');
 
       // Cache the results (public + whichever user levels we loaded)
       const toCache = [...publicLevels, ...userLevelsCombined];
@@ -122,14 +131,16 @@ export class FirebaseLevelStore {
       const userLevels = await FirebaseDatabase.getUserLevels(userId);
       this.userLevelsCache.set(userId, userLevels);
 
-      return userLevels.map(level => ({
-        name: level.id,
-        title: level.title || 'Untitled Level',
-        author: level.authorName || 'Unknown',
-        data: level.data,
-        source: 'firebase' as const,
-        lastModified: level.lastModified
-      })).sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
+      return userLevels
+        .filter((level): level is FirebaseLevel & { data: Level } => isLevel(level.data))
+        .map(level => ({
+          name: level.id,
+          title: level.title || 'Untitled Level',
+          author: level.authorName || 'Unknown',
+          data: level.data,
+          source: 'firebase' as const,
+          lastModified: level.lastModified
+        })).sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
 
     } catch (error) {
       console.error('Failed to load user levels from Firebase:', error);
@@ -140,8 +151,6 @@ export class FirebaseLevelStore {
   // Save a level
   async saveLevel(levelData: Level, levelId?: string, userId?: string): Promise<string> {
     try {
-      console.log('FirebaseLevelStore.saveLevel called with:', { levelId, userId, title: levelData.meta?.title });
-      
       const firebaseLevel: Omit<FirebaseLevel, 'id'> = {
         title: levelData.meta?.title || 'Untitled Level',
         authorId: userId || levelData.meta?.authorId || 'unknown',
@@ -156,7 +165,6 @@ export class FirebaseLevelStore {
 
       if (levelId) {
         // Update existing level
-        console.log(`Updating existing level ${levelId}`);
         // Do NOT overwrite createdAt, isPublic, or authorId on updates.
         // Only update mutable fields and allow database layer to set lastModified.
         const updates: Partial<FirebaseLevel> = {
@@ -167,12 +175,9 @@ export class FirebaseLevelStore {
         };
         await FirebaseDatabase.updateLevel(levelId, updates, userId);
         savedId = levelId;
-        console.log(`Successfully updated level ${levelId}`);
       } else {
         // Create new level
-        console.log('Creating new level');
         savedId = await FirebaseDatabase.saveLevel(firebaseLevel, true);
-        console.log(`Successfully created new level ${savedId}`);
       }
 
       // Update cache
@@ -200,7 +205,9 @@ export class FirebaseLevelStore {
     try {
       // Check cache first
       if (this.cachedLevels.has(levelId)) {
-        return this.cachedLevels.get(levelId)!.data;
+        const cached = this.cachedLevels.get(levelId);
+        if (!cached || !isLevel(cached.data)) return null;
+        return cached.data;
       }
 
       // Load from Firebase
@@ -209,7 +216,8 @@ export class FirebaseLevelStore {
 
       // Cache the result
       this.cachedLevels.set(levelId, level);
-      
+
+      if (!isLevel(level.data)) return null;
       return level.data;
 
     } catch (error) {
@@ -259,7 +267,6 @@ export class FirebaseLevelStore {
       const localData = localStorage.getItem(LS_LEVELS_KEY);
       
       if (localData) {
-        console.log('Migrating levels from localStorage to Firebase...');
         const doc = JSON.parse(localData);
         
         if (doc && doc.version === 1 && Array.isArray(doc.levels)) {
@@ -283,7 +290,6 @@ export class FirebaseLevelStore {
           
           // Clear localStorage after successful migration
           localStorage.removeItem(LS_LEVELS_KEY);
-          console.log(`Migrated ${migrationPromises.length} levels successfully`);
         }
       }
 
@@ -300,7 +306,6 @@ export class FirebaseLevelStore {
             
             await this.saveLevel(parsed);
             localStorage.removeItem('vp.editor.level');
-            console.log('Migrated legacy level successfully');
           }
         } catch (e) {
           console.error('Failed to migrate legacy level:', e);
@@ -315,16 +320,12 @@ export class FirebaseLevelStore {
   // Migrate bundled levels from filesystem to Firebase
   async migrateBundledLevels(): Promise<void> {
     try {
-      console.log('Checking for existing public levels in Firebase...');
       // Check if we already have public levels in Firebase
       const existingLevels = await FirebaseDatabase.getLevels();
-      console.log(`Found ${existingLevels.length} existing public levels in Firebase`);
       if (existingLevels.length > 0) {
-        console.log('Bundled levels already migrated to Firebase');
         return;
       }
 
-      console.log('Starting bundled levels migration from filesystem to Firebase...');
       const migrationPromises: Promise<string>[] = [];
       let successCount = 0;
       
@@ -333,13 +334,10 @@ export class FirebaseLevelStore {
       
       for (const filename of levelFiles) {
         try {
-          console.log(`Attempting to fetch /levels/${filename}...`);
           const response = await fetch(`/levels/${filename}`);
-          console.log(`Fetch response for ${filename}: status=${response.status}, ok=${response.ok}`);
           
           if (response.ok) {
             const levelData = await response.json();
-            console.log(`Successfully loaded level data for ${filename}:`, levelData.course?.title || 'No title');
             
             // Ensure meta exists and set appropriate values
             if (!levelData.meta) levelData.meta = {};
@@ -359,7 +357,6 @@ export class FirebaseLevelStore {
               isPublic: true
             };
             
-            console.log(`Preparing to save ${filename} as public level with title: ${firebaseLevel.title}`);
             migrationPromises.push(FirebaseDatabase.saveLevel(firebaseLevel, false));
             successCount++;
           }
@@ -370,17 +367,12 @@ export class FirebaseLevelStore {
       
       // If fetch approach failed, use fallback with hardcoded data
       if (successCount === 0) {
-        console.log('Fetch approach failed, using fallback hardcoded level data...');
         await this.migrateBundledLevelsFallback();
         return;
       }
       
-      console.log(`Migration summary: ${successCount} levels prepared for save`);
-      
       if (migrationPromises.length > 0) {
-        console.log(`Saving ${migrationPromises.length} levels to Firebase...`);
-        const results = await Promise.all(migrationPromises);
-        console.log(`Successfully migrated ${results.length} bundled levels to Firebase:`, results);
+        await Promise.all(migrationPromises);
       } else {
         console.warn('No levels were successfully loaded for migration');
       }
@@ -392,8 +384,6 @@ export class FirebaseLevelStore {
 
   // Fallback migration with hardcoded level data
   private async migrateBundledLevelsFallback(): Promise<void> {
-    console.log('Using fallback migration with hardcoded level data...');
-    
     // Hardcoded level data as fallback
     const bundledLevels = [
       {
@@ -448,13 +438,11 @@ export class FirebaseLevelStore {
         isPublic: true
       };
       
-      console.log(`Preparing fallback level: ${levelDef.title}`);
       migrationPromises.push(FirebaseDatabase.saveLevel(firebaseLevel, false));
     }
     
     if (migrationPromises.length > 0) {
-      const results = await Promise.all(migrationPromises);
-      console.log(`Successfully migrated ${results.length} fallback levels to Firebase`);
+      await Promise.all(migrationPromises);
     }
   }
 

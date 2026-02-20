@@ -43,6 +43,7 @@ describe('Firebase Integration Tests', () => {
     
     // Sample test data matching real game structures
     mockLevel = {
+      canvas: { width: 800, height: 600 },
       tee: { x: 100, y: 100 },
       cup: { x: 500, y: 300 },
       walls: [

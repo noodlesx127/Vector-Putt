@@ -46,8 +46,6 @@ export class DatabaseCleanup {
     if (this.currentUserRole !== 'admin') {
       throw new Error('DatabaseCleanup.cleanup() requires admin role');
     }
-    console.log('🧹 Starting Firebase database cleanup...');
-    console.log('Options:', options);
 
     try {
       // Default options
@@ -60,10 +58,6 @@ export class DatabaseCleanup {
         dryRun: false,
         ...options
       };
-
-      if (opts.dryRun) {
-        console.log('🔍 DRY RUN MODE - No changes will be applied');
-      }
 
       // Step 1: Clean up duplicate and invalid users
       if (opts.removeDuplicateUsers || opts.fixInvalidData) {
@@ -83,7 +77,6 @@ export class DatabaseCleanup {
       // Step 4: Validate data integrity
       await this.validateDataIntegrity();
 
-      console.log('✅ Database cleanup completed');
       this.printReport();
 
     } catch (error) {
@@ -95,8 +88,6 @@ export class DatabaseCleanup {
   }
 
   private async cleanupUsers(options: Required<CleanupOptions>): Promise<void> {
-    console.log('👥 Cleaning up users...');
-
     try {
       // F3-05: Capture snapshot once before the loop; only operate on these keys
       const users = await FirebaseDatabase.getUsers();
@@ -123,8 +114,6 @@ export class DatabaseCleanup {
           // Keep the first (oldest), remove the rest
           for (let i = 1; i < duplicateUsers.length; i++) {
             const userToRemove = duplicateUsers[i];
-            console.log(`🗑️ Removing duplicate user: ${userToRemove.name} (${userToRemove.id})`);
-            
             if (!options.dryRun) {
               await FirebaseDatabase.deleteUser(userToRemove.id);
             }
@@ -159,7 +148,6 @@ export class DatabaseCleanup {
           }
 
           if (needsUpdate && options.fixInvalidData) {
-            console.log(`🔧 Fixing invalid user data: ${user.name} (${user.id})`);
             if (!options.dryRun) {
               await FirebaseDatabase.updateUser(user.id, updates);
             }
@@ -175,8 +163,6 @@ export class DatabaseCleanup {
   }
 
   private async cleanupLevels(options: Required<CleanupOptions>): Promise<void> {
-    console.log('🎮 Cleaning up levels...');
-
     try {
       const levels = await FirebaseDatabase.getLevels();
       this.report.totalLevelsScanned = levels.length;
@@ -208,8 +194,6 @@ export class DatabaseCleanup {
           // Keep the first (newest), remove the rest
           for (let i = 1; i < duplicateLevels.length; i++) {
             const levelToRemove = duplicateLevels[i];
-            console.log(`🗑️ Removing duplicate level: ${levelToRemove.title} by ${levelToRemove.authorName} (${levelToRemove.id})`);
-            
             if (!options.dryRun) {
               await FirebaseDatabase.deleteLevel(levelToRemove.id);
             }
@@ -225,8 +209,6 @@ export class DatabaseCleanup {
             const liveUsers = await FirebaseDatabase.getUsers();
             const liveValidIds = new Set(liveUsers.map(u => u.id));
             if (!liveValidIds.has(level.authorId)) {
-              console.log(`🗑️ Removing orphaned level: ${level.title} (author ${level.authorId} not found)`);
-              
               if (!options.dryRun) {
                 await FirebaseDatabase.deleteLevel(level.id);
               }
@@ -350,7 +332,6 @@ export class DatabaseCleanup {
             }
 
             if (needsUpdate) {
-              console.log(`🔧 Fixing invalid level data: ${level.title} (${level.id})`);
               if (!options.dryRun) {
                 await FirebaseDatabase.updateLevel(level.id, updates);
               }
@@ -367,15 +348,12 @@ export class DatabaseCleanup {
   }
 
   private async removeTestData(options: Required<CleanupOptions>): Promise<void> {
-    console.log('🧪 Removing test data...');
-
     try {
       // F3-15: Use isTestRecord predicate that checks for explicit isTest === true field
       // Remove test users
       const users = await FirebaseDatabase.getUsers();
       for (const user of users) {
         if (this.isTestRecord(user)) {
-          console.log(`🗑️ Removing test user: ${user.name} (${user.id})`);
           if (!options.dryRun) {
             await FirebaseDatabase.deleteUser(user.id);
           }
@@ -387,7 +365,6 @@ export class DatabaseCleanup {
       const levels = await FirebaseDatabase.getLevels();
       for (const level of levels) {
         if (this.isTestRecord(level)) {
-          console.log(`🗑️ Removing test level: ${level.title} (${level.id})`);
           if (!options.dryRun) {
             await FirebaseDatabase.deleteLevel(level.id);
           }
@@ -411,8 +388,6 @@ export class DatabaseCleanup {
   }
 
   private async validateDataIntegrity(): Promise<void> {
-    console.log('🔍 Validating data integrity...');
-
     try {
       const users = await FirebaseDatabase.getUsers();
       const levels = await FirebaseDatabase.getLevels();
@@ -437,8 +412,6 @@ export class DatabaseCleanup {
         this.report.warnings.push(`${duplicateNames.length} duplicate user names found`);
       }
 
-      console.log('✅ Data integrity validation completed');
-
     } catch (error) {
       this.report.errors.push(`Data integrity validation failed: ${error}`);
       console.error('❌ Data integrity validation failed:', error);
@@ -446,27 +419,12 @@ export class DatabaseCleanup {
   }
 
   private printReport(): void {
-    console.log('\n📊 CLEANUP REPORT');
-    console.log('==================');
-    console.log(`Timestamp: ${this.report.timestamp}`);
-    console.log(`Users scanned: ${this.report.totalUsersScanned}`);
-    console.log(`Levels scanned: ${this.report.totalLevelsScanned}`);
-    console.log(`Duplicate users removed: ${this.report.duplicateUsersRemoved}`);
-    console.log(`Duplicate levels removed: ${this.report.duplicateLevelsRemoved}`);
-    console.log(`Orphaned levels removed: ${this.report.orphanedLevelsRemoved}`);
-    console.log(`Invalid data fixed: ${this.report.invalidDataFixed}`);
-    
     if (this.report.warnings.length > 0) {
-      console.log('\n⚠️  WARNINGS:');
-      this.report.warnings.forEach(warning => console.log(`  - ${warning}`));
+      this.report.warnings.forEach(warning => console.warn(`[DatabaseCleanup] Warning: ${warning}`));
     }
-    
     if (this.report.errors.length > 0) {
-      console.log('\n❌ ERRORS:');
-      this.report.errors.forEach(error => console.log(`  - ${error}`));
+      this.report.errors.forEach(error => console.error(`[DatabaseCleanup] Error: ${error}`));
     }
-    
-    console.log('==================\n');
   }
 
   // Quick cleanup presets

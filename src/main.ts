@@ -437,12 +437,9 @@ function showUiMetadataForm(init: { title: string; author: string; par: string; 
 }
 
 function showUiList(title: string, items: UiListItem[], startIndex = 0): Promise<UiListItem | null> {
-  console.log('showUiList called with title:', title, 'items:', items.length);
   return new Promise<UiListItem | null>((resolve) => {
     const idx = Math.max(0, Math.min(items.length - 1, startIndex));
     uiOverlay = { kind: 'list', title, listItems: items, listIndex: idx, cancelable: true, resolve };
-    console.log('showUiList set uiOverlay:', JSON.stringify(uiOverlay, (key, value) => key === 'resolve' ? '[Function]' : value));
-    console.log('showUiList set uiOverlay:', uiOverlay);
   });
 }
 
@@ -528,8 +525,6 @@ function handleOverlayKey(e: KeyboardEvent) {
           } else if (tool === 'fairway') {
             data.fairway = polygon;
           }
-          
-          console.log(`Completed ${tool} polygon with ${uiOverlay.currentPath.length} points`);
         }
         
         // Reset drawing state
@@ -541,13 +536,11 @@ function handleOverlayKey(e: KeyboardEvent) {
     if (e.code === 'Escape') {
       if (uiOverlay.isDrawing) {
         // Cancel current polygon
-        console.log('Cancelled current polygon');
         uiOverlay.isDrawing = false;
         uiOverlay.currentPath = [];
       } else if (uiOverlay.selectedItem) {
         // Clear selection
         uiOverlay.selectedItem = null;
-        console.log('Cleared selection');
       } else {
         // Cancel entire annotation
         uiOverlay.resolve?.(null);
@@ -562,28 +555,20 @@ function handleOverlayKey(e: KeyboardEvent) {
       if (selected && data) {
         if (selected.type === 'posts') {
           data.posts.splice(selected.index, 1);
-          console.log(`Deleted post ${selected.index}`);
         } else if (selected.type === 'tee') {
           data.tee = undefined;
-          console.log('Deleted tee');
         } else if (selected.type === 'cup') {
           data.cup = undefined;
-          console.log('Deleted cup');
         } else if (selected.type === 'fairway') {
           data.fairway = undefined;
-          console.log('Deleted fairway');
         } else if (selected.type === 'walls') {
           data.walls.splice(selected.index, 1);
-          console.log(`Deleted wall ${selected.index}`);
         } else if (selected.type === 'water') {
           data.water.splice(selected.index, 1);
-          console.log(`Deleted water ${selected.index}`);
         } else if (selected.type === 'sand') {
           data.sand.splice(selected.index, 1);
-          console.log(`Deleted sand ${selected.index}`);
         } else if (selected.type === 'hills') {
           data.hills.splice(selected.index, 1);
-          console.log(`Deleted hill ${selected.index}`);
         }
         uiOverlay.selectedItem = null; // Clear selection after deletion
       }
@@ -915,7 +900,6 @@ function handleOverlayMouseDown(e: MouseEvent) {
             uiOverlay.isDrawing = false;
             uiOverlay.currentPath = [];
             uiOverlay.selectedItem = null;
-            console.log('Cleared all annotations');
             return;
           }
           if (action === 'delete_selected') {
@@ -925,28 +909,20 @@ function handleOverlayMouseDown(e: MouseEvent) {
             if (selected && data) {
               if (selected.type === 'posts') {
                 data.posts.splice(selected.index, 1);
-                console.log(`Deleted post ${selected.index}`);
               } else if (selected.type === 'tee') {
                 data.tee = undefined;
-                console.log('Deleted tee');
               } else if (selected.type === 'cup') {
                 data.cup = undefined;
-                console.log('Deleted cup');
               } else if (selected.type === 'fairway') {
                 data.fairway = undefined;
-                console.log('Deleted fairway');
               } else if (selected.type === 'walls') {
                 data.walls.splice(selected.index, 1);
-                console.log(`Deleted wall ${selected.index}`);
               } else if (selected.type === 'water') {
                 data.water.splice(selected.index, 1);
-                console.log(`Deleted water ${selected.index}`);
               } else if (selected.type === 'sand') {
                 data.sand.splice(selected.index, 1);
-                console.log(`Deleted sand ${selected.index}`);
               } else if (selected.type === 'hills') {
                 data.hills.splice(selected.index, 1);
-                console.log(`Deleted hill ${selected.index}`);
               }
               uiOverlay.selectedItem = null; // Clear selection after deletion
             }
@@ -996,10 +972,8 @@ function handleOverlayMouseDown(e: MouseEvent) {
             
             if (selected) {
               uiOverlay.selectedItem = selected;
-              console.log(`Selected ${selected.type} ${selected.index}`);
             } else {
               uiOverlay.selectedItem = null;
-              console.log('Nothing selected');
             }
             
           } else {
@@ -1007,27 +981,22 @@ function handleOverlayMouseDown(e: MouseEvent) {
             if (tool === 'tee') {
               // Single click to place tee
               data.tee = { x: canvasX, y: canvasY, r: 8 };
-              console.log(`Placed tee at (${Math.round(canvasX)}, ${Math.round(canvasY)})`);
             } else if (tool === 'cup') {
               // Single click to place cup
               data.cup = { x: canvasX, y: canvasY, r: 12 };
-              console.log(`Placed cup at (${Math.round(canvasX)}, ${Math.round(canvasY)})`);
             } else if (tool === 'posts') {
               // Single click to place post
               data.posts.push({ x: canvasX, y: canvasY, r: 6 });
-              console.log(`Added post at (${Math.round(canvasX)}, ${Math.round(canvasY)})`);
             } else {
               // Polygon tools (walls, water, sand, hills, fairway)
               if (!uiOverlay.isDrawing) {
                 // Start new polygon
                 uiOverlay.isDrawing = true;
                 uiOverlay.currentPath = [{ x: canvasX, y: canvasY }];
-                console.log(`Started drawing ${tool} polygon`);
               } else {
                 // Add point to current polygon
                 if (uiOverlay.currentPath) {
                   uiOverlay.currentPath.push({ x: canvasX, y: canvasY });
-                  console.log(`Added point to ${tool} polygon: (${Math.round(canvasX)}, ${Math.round(canvasY)})`);
                 }
               }
             }
@@ -1556,7 +1525,6 @@ async function scanFilesystemLevels(): Promise<LevelEntry[]> {
         const links = doc.querySelectorAll('a[href$=".json"]');
         
         if (links.length > 0) {
-          console.log('Using directory listing for filesystem levels');
           for (const link of links) {
             const href = link.getAttribute('href');
             if (!href || href === 'course.json') continue;
@@ -1580,11 +1548,10 @@ async function scanFilesystemLevels(): Promise<LevelEntry[]> {
         }
       }
     } catch (error) {
-      console.log('Directory listing failed, trying known level files');
+      // Directory listing failed; fall through to known level files
     }
     
     // Fallback: try known level files directly
-    console.log('Using known level files for filesystem scanning');
     for (const filename of knownLevels) {
       try {
         const levelData = await loadFilesystemLevel(filename);
@@ -1602,7 +1569,6 @@ async function scanFilesystemLevels(): Promise<LevelEntry[]> {
       }
     }
     
-    console.log(`Found ${levels.length} filesystem levels`);
     return levels;
   } catch (error) {
     console.warn('Failed to scan filesystem levels:', error);
@@ -1657,7 +1623,6 @@ async function saveFilesystemLevel(level: Level, filename: string, userDirectory
       await writable.write(JSON.stringify(level, null, 2));
       await writable.close();
       
-      console.log(`Level saved via File System Access API: ${filename}`);
       return true;
     } else {
       // Fall back to download with suggested directory structure in filename
@@ -1672,7 +1637,6 @@ async function saveFilesystemLevel(level: Level, filename: string, userDirectory
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       
-      console.log(`Level downloaded as: ${downloadFilename}`);
       return true;
     }
   } catch (error) {
@@ -2259,7 +2223,9 @@ function clampToFairway(x: number, y: number): { x: number; y: number } {
 // Boot-time dev diagnostics
 try {
   const rawEnv = (import.meta as any)?.env?.DEV;
-  console.log(`[DEV] App boot. import.meta.env.DEV(raw)=${rawEnv} | computedDev=${isDevBuild()}`);
+  if ((import.meta as any)?.env?.DEV) {
+    console.log(`[DEV] App boot. import.meta.env.DEV(raw)=${rawEnv} | computedDev=${isDevBuild()}`);
+  }
 } catch {}
 
 // Fixed logical size
@@ -2924,9 +2890,7 @@ async function loadUserLevelsList(): Promise<void> {
       // Ensure we are using the Firebase user ID for this name
       await ensureUserSyncedWithFirebase();
       const userId = getUserId();
-      console.log('User Made Levels: Loading from Firebase for userId:', userId);
       const firebaseLevels = await firebaseManager.levels.getAllLevels(userId);
-      console.log('User Made Levels: Firebase returned', firebaseLevels.length, 'levels:', firebaseLevels);
       
       const allLevels: UserLevelEntry[] = firebaseLevels.map(entry => ({
         id: entry.name,
@@ -2938,7 +2902,6 @@ async function loadUserLevelsList(): Promise<void> {
       }));
       
       userLevelsList = allLevels.sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
-      console.log('User Made Levels: Final userLevelsList length:', userLevelsList.length);
     } else {
       // Fallback: try to load from filesystem for bundled levels
       try {
@@ -3192,8 +3155,6 @@ async function playUserLevel(level: UserLevelEntry): Promise<void> {
 
     // Load level data directly
     await loadLevelFromData(levelData);
-    
-    console.log(`Playing user level: ${level.name} by ${level.author}`);
   } catch (error) {
     console.error('Failed to play user level:', error);
     showUiToast('Failed to load level');
@@ -3224,7 +3185,6 @@ async function editUserLevel(level: UserLevelEntry): Promise<void> {
     }
     
     showUiToast(`Loading "${level.name}" in Level Editor...`);
-    console.log(`Editing user level: ${level.name} (ID: ${level.id})`);
   } catch (error) {
     console.error('Failed to edit user level:', error);
     showUiToast('Failed to open level in editor');
@@ -3280,7 +3240,6 @@ async function duplicateUserLevel(level: UserLevelEntry): Promise<void> {
         await loadUserLevelsList();
         
         showUiToast(`Duplicated: ${trimmedName}`);
-        console.log(`Duplicated level: ${level.name} -> ${trimmedName}`);
       } else {
         showUiToast('User not authenticated');
       }
@@ -3367,7 +3326,6 @@ async function deleteUserLevel(level: UserLevelEntry): Promise<void> {
     }
     
     showUiToast(`Deleted: ${level.name}`);
-    console.log(`Deleted user level: ${level.name}`);
   } catch (error) {
     console.error('Failed to delete user level:', error);
     showUiToast('Failed to delete level');
@@ -3415,8 +3373,6 @@ async function loadLevelFromData(levelData: any): Promise<void> {
     courseTimes = [];
     coursePars = [tempLevel.par ?? 3];
     await loadLevel(tempPath);
-    
-    console.log('Loaded user level data successfully');
   } catch (error) {
     console.error('Failed to load level data:', error);
     throw error;
@@ -3476,7 +3432,6 @@ async function testLevelFromEditor(levelData: any): Promise<void> {
     await loadLevel(tempPath);
     
     showUiToast(`Testing: ${testLevel.course.title} (Press Esc to return to editor)`);
-    console.log('Started testing level:', testLevel.course.title);
   } catch (error) {
     console.error('Failed to test level:', error);
     showUiToast('Failed to test level');
@@ -4138,7 +4093,6 @@ async function loadCoursesFromFirebase(): Promise<void> {
     }
     
     courseSelectState.courses = courseList;
-    console.log('Loaded', courseList.length, 'courses from Firebase');
     
   } catch (error) {
     console.error('Failed to load courses from Firebase:', error);
@@ -4244,10 +4198,6 @@ async function startFirebaseCourse(courseData: any): Promise<void> {
     gameState = 'loading';
     await loadLevel(levelPaths[0]);
     gameState = 'play';
-    
-    console.log(`Started Firebase course "${courseData.title}" with ${levels.length} levels`);
-    console.log('Level paths:', levelPaths);
-    console.log('Course pars:', coursePars);
     
   } catch (error) {
     console.error('Failed to start Firebase course:', error);
@@ -4785,7 +4735,6 @@ canvas.addEventListener('mousedown', (e) => {
                 const publicLevels = await FirebaseDatabase.getLevels();
                 const allUserLevels = await FirebaseDatabase.getAllUserLevels();
                 const allRawLevels = [...publicLevels, ...allUserLevels];
-                console.log('Level Management: All raw Firebase levels with authorId:', allRawLevels);
                 
                 levelManagementState.levels = allRawLevels.map(level => ({
                   id: level.id,
@@ -5012,24 +4961,18 @@ canvas.addEventListener('mousedown', (e) => {
               authorId: level.authorId 
             };
             
-            console.log('Level Management: Attempting to delete level:', levelToDelete);
-            
             // Use the same pattern as other delete operations in the codebase
             showUiConfirm(`Delete level "${levelToDelete.title}" by ${levelToDelete.author}?`, 'Delete Level')
               .then(confirmed => {
                 if (confirmed) {
-                  console.log('Level Management: User confirmed deletion, calling Firebase delete');
                   // Pass authorId as the userId parameter for proper Firebase path
                   return firebaseManager.levels.deleteLevel(levelToDelete.id, levelToDelete.authorId)
                     .then(() => {
-                      console.log('Level Management: Firebase delete successful, updating state');
                       // Update state after successful deletion
                       levelManagementState.levels = levelManagementState.levels.filter(l => l.id !== levelToDelete.id);
                       levelManagementState.selectedLevelIndex = -1;
                       showUiToast(`Deleted "${levelToDelete.title}"`);
                     });
-                } else {
-                  console.log('Level Management: User cancelled deletion');
                 }
                 // If not confirmed, do nothing
                 return Promise.resolve();
@@ -6122,7 +6065,7 @@ function update(dt: number) {
     const pushingIntoObstacle = hasSlopeAccel && collidedThisFrame && ((slopeAx * lastCollisionNx + slopeAy * lastCollisionNy) < 0);
     
     // Debug logging for jam detection
-    if (hasSlopeAccel && collidedThisFrame && speed > 10) {
+    if (isDevBuild() && hasSlopeAccel && collidedThisFrame && speed > 10) {
       const dotProduct = slopeAx * lastCollisionNx + slopeAy * lastCollisionNy;
       console.log(`Hill collision: speed=${speed.toFixed(1)}, slopeMag=${slopeMag.toFixed(1)}, dot=${dotProduct.toFixed(2)}, jamFrames=${hillJamFrames}`);
     }
@@ -6149,7 +6092,7 @@ function update(dt: number) {
       ball.vy -= vnJam * lastCollisionNy;
       ball.vx *= 0.2;
       ball.vy *= 0.2;
-      console.log(`Pos-jam resolved: frames=${hillJamPosFrames}, move=${moveDist.toFixed(2)}`);
+      if (isDevBuild()) { console.log(`Pos-jam resolved: frames=${hillJamPosFrames}, move=${moveDist.toFixed(2)}`); }
       if (Math.hypot(ball.vx, ball.vy) < stopSpeed * 6) {
         ball.vx = 0; ball.vy = 0; ball.moving = false;
         hillJamPosFrames = 0; hillJamFrames = 0;
@@ -6176,7 +6119,7 @@ function update(dt: number) {
       }
       // Emergency stop for persistent jams
       if (hillJamFrames >= 3 && speed < stopSpeed * 8) {
-        console.log(`Emergency stop: jamFrames=${hillJamFrames}, speed=${speed.toFixed(1)}`);
+        if (isDevBuild()) { console.log(`Emergency stop: jamFrames=${hillJamFrames}, speed=${speed.toFixed(1)}`); }
         ball.vx = 0; ball.vy = 0; ball.moving = false;
         hillJamFrames = 0;
         return;
@@ -6469,7 +6412,7 @@ function drawDebugPreview() {
     const pushingIntoObstacle = hasSlopeAccel && collidedThisFrame && ((slopeAx * lastCollisionNx + slopeAy * lastCollisionNy) < 0);
     
     // Debug logging for jam detection
-    if (hasSlopeAccel && collidedThisFrame && speed > 10) {
+    if (isDevBuild() && hasSlopeAccel && collidedThisFrame && speed > 10) {
       const dotProduct = slopeAx * lastCollisionNx + slopeAy * lastCollisionNy;
       console.log(`Hill collision: speed=${speed.toFixed(1)}, slopeMag=${slopeMag.toFixed(1)}, dot=${dotProduct.toFixed(2)}, jamFrames=${hillJamFrames}`);
     }
@@ -6496,7 +6439,7 @@ function drawDebugPreview() {
       vy -= vnJam * lastCollisionNy;
       vx *= 0.2;
       vy *= 0.2;
-      console.log(`Pos-jam resolved: frames=${hillJamPosFrames}, move=${moveDist.toFixed(2)}`);
+      if (isDevBuild()) { console.log(`Pos-jam resolved: frames=${hillJamPosFrames}, move=${moveDist.toFixed(2)}`); }
       if (Math.hypot(vx, vy) < stopSpeed * 6) {
         vx = 0; vy = 0; ball.moving = false;
         hillJamPosFrames = 0; hillJamFrames = 0;
@@ -6523,7 +6466,7 @@ function drawDebugPreview() {
       }
       // Emergency stop for persistent jams
       if (hillJamFrames >= 3 && speed < stopSpeed * 8) {
-        console.log(`Emergency stop: jamFrames=${hillJamFrames}, speed=${speed.toFixed(1)}`);
+        if (isDevBuild()) { console.log(`Emergency stop: jamFrames=${hillJamFrames}, speed=${speed.toFixed(1)}`); }
         vx = 0; vy = 0; ball.moving = false;
         hillJamFrames = 0;
         return;
@@ -10488,20 +10431,22 @@ function handleUserLevelsWheel(e: WheelEvent) {
 }
 try { canvas.addEventListener('wheel', handleUserLevelsWheel as any, { capture: true, passive: false }); } catch {}
 
-// Test function to diagnose overlay rendering
+// Test function to diagnose overlay rendering (dev only)
 function testOverlay() {
-  console.log('testOverlay: Setting test overlay');
+  if (isDevBuild()) { console.log('testOverlay: Setting test overlay'); }
   uiOverlay = {
     kind: 'confirm',
     title: 'Test Overlay',
     message: 'This is a test overlay to diagnose rendering issues',
     cancelable: true,
     resolve: (result) => {
-      console.log('Test overlay resolved with:', result);
+      if (isDevBuild()) { console.log('Test overlay resolved with:', result); }
       uiOverlay = { kind: 'none' };
     }
   };
-  console.log('testOverlay: Set uiOverlay to:', JSON.stringify(uiOverlay, (key, value) => key === 'resolve' ? '[Function]' : value));
+  if (isDevBuild()) {
+    console.log('testOverlay: Set uiOverlay to:', JSON.stringify(uiOverlay, (key, value) => key === 'resolve' ? '[Function]' : value));
+  }
 }
 
 // Add test key handler
@@ -10520,7 +10465,7 @@ window.addEventListener('keydown', (e) => {
     !isOverlayActive() &&
     !isTyping
   ) {
-    console.log('Shift+T pressed, showing test overlay');
+    if (isDevBuild()) { console.log('Shift+T pressed, showing test overlay'); }
     testOverlay();
   }
 });

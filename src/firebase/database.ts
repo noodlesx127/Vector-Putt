@@ -65,7 +65,7 @@ export interface FirebaseLevel {
   title: string;
   authorId: string;
   authorName: string;
-  data: any; // Level JSON data
+  data: unknown; // Level JSON data — callers must validate before use
   createdAt: number;
   lastModified: number;
   isPublic: boolean;
@@ -405,8 +405,8 @@ export class FirebaseDatabase {
         id: boardId,
         kind,
         entries: board.entries ?? {},
-        createdAt: (board as any).createdAt ?? 0,
-        lastUpdated: (board as any).lastUpdated ?? 0
+        createdAt: (board as { createdAt?: number }).createdAt ?? 0,
+        lastUpdated: (board as { lastUpdated?: number }).lastUpdated ?? 0
       } as FirebaseLeaderboardBoard;
     }
     return result;

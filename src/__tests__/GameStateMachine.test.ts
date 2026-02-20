@@ -181,7 +181,7 @@ describe('UiOverlay discriminated union — kind:"none" represents cleared overl
   });
 
   it('kind:"confirm" is considered active', () => {
-    const o: UiOverlay = { kind: 'confirm', message: 'Sure?', resolve: () => {} };
+    const o: UiOverlay = { kind: 'confirm', message: 'Sure?', resolve: () => {} }; // mock no-op — resolve callback not exercised in this assertion
     expect(isOverlayActive(o)).toBe(true);
   });
 
@@ -192,7 +192,7 @@ describe('UiOverlay discriminated union — kind:"none" represents cleared overl
   });
 
   it('pressing Escape from course state clears overlay (simulated)', () => {
-    let overlay: UiOverlay = { kind: 'confirm', message: 'Leave course?', resolve: () => {} };
+    let overlay: UiOverlay = { kind: 'confirm', message: 'Leave course?', resolve: () => {} }; // mock no-op — resolve callback not exercised in this assertion
     let gameState = 'course';
 
     // Simulate the Escape handler logic (G4-14 fix)

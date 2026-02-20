@@ -17,8 +17,8 @@ vi.mock('../firebase/database', () => ({
     updateUser: vi.fn().mockResolvedValue(undefined),
     deleteUser: vi.fn().mockResolvedValue(undefined),
     getUser: vi.fn().mockResolvedValue(null),
-    onUsersChange: vi.fn().mockReturnValue(() => {}),
-    onLevelsChange: vi.fn().mockReturnValue(() => {}),
+    onUsersChange: vi.fn().mockReturnValue(() => {}), // mock no-op — unsubscribe callback not needed in tests
+    onLevelsChange: vi.fn().mockReturnValue(() => {}), // mock no-op — unsubscribe callback not needed in tests
     saveScore: vi.fn().mockResolvedValue(undefined),
     getBestScore: vi.fn().mockResolvedValue(null),
     getScores: vi.fn().mockResolvedValue([]),
@@ -41,7 +41,7 @@ vi.mock('../firebase/config', () => ({
 // (ref / onValue / off from 'firebase/database').
 vi.mock('firebase/database', () => ({
   ref: vi.fn().mockReturnValue({}),
-  onValue: vi.fn().mockReturnValue(() => {}),
+  onValue: vi.fn().mockReturnValue(() => {}), // mock no-op — unsubscribe callback not needed in tests
   off: vi.fn(),
   set: vi.fn().mockResolvedValue(undefined),
   get: vi.fn().mockResolvedValue({ exists: () => false, val: () => null }),

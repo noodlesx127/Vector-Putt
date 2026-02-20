@@ -5597,7 +5597,7 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 // Dev-only: toggle bank-shot preview (robust across targets with per-event guard)
-function handleDevPreviewToggle(e: KeyboardEvent) {
+function handleDevPreviewToggle(e: KeyboardEvent): void {
   // Do not process same event twice if attached on multiple targets
   if ((e as any).__devPreviewHandled) return;
   (e as any).__devPreviewHandled = true;
@@ -5616,7 +5616,7 @@ document.addEventListener('keypress', (e) => handleDevPreviewToggle(e as any));
 canvas.addEventListener('keypress', (e) => handleDevPreviewToggle(e as any));
 
 // Lightweight diagnostic for any key B receipt (dev only)
-function devLogAnyB(e: KeyboardEvent) {
+function devLogAnyB(e: KeyboardEvent): void {
   if (!isDevBuild()) return;
   const k = (e.key || '').toLowerCase();
   if (k === 'b') {
@@ -5627,7 +5627,7 @@ function devLogAnyB(e: KeyboardEvent) {
 window.addEventListener('keyup', devLogAnyB);
 
 // Level Editor keyboard shortcuts: delegated to levelEditor module
-function handleLevelEditorKeys(e: KeyboardEvent) {
+function handleLevelEditorKeys(e: KeyboardEvent): void {
   if (gameState !== 'levelEditor') return;
   // Delegate keys to levelEditor
   const editorEnv = {
@@ -5714,7 +5714,7 @@ function handleLevelEditorKeys(e: KeyboardEvent) {
 // handleLevelEditorKeys is called via handleGlobalKeyDown (registered once at bottom of file)
 
 // Username input handling (menu only)
-function handleNameEditKey(e: KeyboardEvent) {
+function handleNameEditKey(e: KeyboardEvent): void {
   if (gameState !== 'menu' || !isEditingUserName) return;
   const key = e.key;
   if (key === 'Enter') { isEditingUserName = false; e.preventDefault(); return; }
@@ -5740,7 +5740,7 @@ function handleNameEditKey(e: KeyboardEvent) {
 // handleNameEditKey is called via handleGlobalKeyDown (registered once at bottom of file)
 
 // Admin-only: open Users UI with Shift+F after Start (not on Main Menu)
-function handleAdminUsersShortcut(e: KeyboardEvent) {
+function handleAdminUsersShortcut(e: KeyboardEvent): void {
   // Only allow after Start on specific screens (from Select Course onward)
   // Only allow on: course selection, in-game, sunk banner, or summary
   if (!(gameState === 'course' || gameState === 'play' || gameState === 'sunk' || gameState === 'summary')) return;
@@ -5758,7 +5758,7 @@ function handleAdminUsersShortcut(e: KeyboardEvent) {
 // handleAdminUsersShortcut is called via handleGlobalKeyDown (registered once at bottom of file)
 
 // Users Admin: inline search typing handler
-function handleUsersSearchKey(e: KeyboardEvent) {
+function handleUsersSearchKey(e: KeyboardEvent): void {
   if (gameState !== 'users' || !usersSearchActive) return;
   if (uiOverlay.kind !== 'none') return; // don't type while overlays active
   const key = (e.key || '');
@@ -10358,7 +10358,7 @@ function renderGlobalOverlays(): void {
 }
 
 // Support wheel scrolling for DnD list, Course Editor, Course Creator, and Course Select
-function handleOverlayWheel(e: WheelEvent) {
+function handleOverlayWheel(e: WheelEvent): void {
   if (!isOverlayActive()) return;
   
   if (uiOverlay.kind === 'dndList') {
@@ -10417,7 +10417,7 @@ function handleOverlayWheel(e: WheelEvent) {
 }
 
 // Course Select wheel scrolling
-function handleCourseSelectWheel(e: WheelEvent) {
+function handleCourseSelectWheel(e: WheelEvent): void {
   if (gameState !== 'course') return;
   try { e.preventDefault(); } catch {}
   try { e.stopPropagation(); } catch {}
@@ -10434,7 +10434,7 @@ try { canvas.addEventListener('wheel', handleOverlayWheel as any, { capture: tru
 try { canvas.addEventListener('wheel', handleCourseSelectWheel as any, { capture: true, passive: false }); } catch {}
 
 // User Levels wheel scrolling
-function handleUserLevelsWheel(e: WheelEvent) {
+function handleUserLevelsWheel(e: WheelEvent): void {
   if (gameState !== 'userLevels') return;
   try { e.preventDefault(); } catch {}
   try { e.stopPropagation(); } catch {}
@@ -10699,7 +10699,7 @@ function preloadLevelByIndex(i: number): void {
 }
 
 // Attempt to load course definition first; fallback to static list
-async function boot() {
+async function boot(): Promise<void> {
   // Load user profile first to ensure user ID persists between sessions
   loadUserProfile();
   

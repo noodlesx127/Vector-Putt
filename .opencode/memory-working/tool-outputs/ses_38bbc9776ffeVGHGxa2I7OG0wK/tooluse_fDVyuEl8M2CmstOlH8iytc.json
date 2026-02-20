@@ -1,0 +1,7 @@
+{
+  "callID": "tooluse_fDVyuEl8M2CmstOlH8iytc",
+  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
+  "tool": "bash",
+  "fullOutput": "On branch fix/wave-2b\nChanges not staged for commit:\n  (use \"git add/rm <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)\n\tdeleted:    REMEDIATION_PLAN.md\n\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\t.opencode/\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n43f8f0e fix(wave-2b): editor safety, LRU cache, dt clamp, IndexedDB handle persistence\nd79f146 fix(wave-2a): transactions, real-time listeners, cleanup guards, error propagation\n27e62f9 fix(wave-1): remove remaining admin name escalation and empty catch\n1d854b9 security(wave-1): remove privilege escalation, gate admin tools, migrate to Firebase Auth\n4024c52 Polish: one-way walls use repeated small chevrons along long axis; increased density; parity editor/runtime.\nf28badf Polish: one-way walls show repeated chevron arrows indicating direction in editor and gameplay.\n6e55faa Fix: One-way walls not rendering in editor/runtime; render from editorLevelData; enforce min gate size; default orientation safe; remove debug logs/overlays. Update TODO/PROGRESS.\nf914ec2 chore: sync WIP on feat/hud-replay\n",
+  "timestamp": 1771553594733
+}

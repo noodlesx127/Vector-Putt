@@ -1,0 +1,7 @@
+{
+  "callID": "tooluse_5x17V8zwIs79km6vfKjpaf",
+  "sessionID": "ses_38726dabbffe4n3A6cht9pjN1F",
+  "tool": "bash",
+  "fullOutput": "computing gzip size...\n\u001b[2mdist/\u001b[22m\u001b[32mindex.html                    \u001b[39m\u001b[1m\u001b[2m  0.83 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip:   0.48 kB\u001b[22m\n\u001b[2mdist/\u001b[22m\u001b[36massets/index.esm-Cmem0W5N.js  \u001b[39m\u001b[1m\u001b[2m 31.87 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip:   6.72 kB\u001b[22m\n\u001b[2mdist/\u001b[22m\u001b[36massets/index-CrwrN3oO.js      \u001b[39m\u001b[1m\u001b[33m871.03 kB\u001b[39m\u001b[22m\u001b[2m │ gzip: 224.31 kB\u001b[22m\n\u001b[33m\n(!) Some chunks are larger than 500 kB after minification. Consider:\n- Using dynamic import() to code-split the application\n- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks\n- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.\u001b[39m\n\u001b[32m✓ built in 1.67s\u001b[39m\n",
+  "timestamp": 1771554141143
+}

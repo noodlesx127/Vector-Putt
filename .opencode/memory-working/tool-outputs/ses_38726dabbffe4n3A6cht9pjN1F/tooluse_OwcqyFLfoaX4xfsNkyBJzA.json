@@ -1,0 +1,7 @@
+{
+  "callID": "tooluse_OwcqyFLfoaX4xfsNkyBJzA",
+  "sessionID": "ses_38726dabbffe4n3A6cht9pjN1F",
+  "tool": "bash",
+  "fullOutput": "src/editor/levelEditor.ts:149:export function rectLikeToPolygonPoints(rect: { x: number; y: number; w: number; h: number; rot?: number }): number[] {\nsrc/editor/levelEditor.ts:1720:      const points = rectLikeToPolygonPoints(rect ?? {});\n",
+  "timestamp": 1771554092122
+}

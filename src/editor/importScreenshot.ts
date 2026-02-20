@@ -890,10 +890,12 @@ function isPerimeterPoly(flatPoints: number[], fair: { x: number; y: number; w: 
   const sidesNear = [nearLeft, nearRight, nearTop, nearBottom].filter(Boolean).length;
 
   // Area check (shoelace). Large area relative to fairway indicates a flood-fill risk.
+  // L5-08: Use modulo on both indices so the last edge wraps back to the first vertex.
   let area = 0;
-  for (let i = 0; i + 3 < flatPoints.length; i += 2) {
+  const n = flatPoints.length;
+  for (let i = 0; i < n; i += 2) {
     const x1 = flatPoints[i], y1 = flatPoints[i + 1];
-    const x2 = flatPoints[(i + 2) % flatPoints.length], y2 = flatPoints[(i + 3) % flatPoints.length];
+    const x2 = flatPoints[(i + 2) % n], y2 = flatPoints[(i + 3) % n];
     area += x1 * y2 - x2 * y1;
   }
   const polyArea = Math.abs(area) * 0.5;

@@ -1,0 +1,7 @@
+{
+  "callID": "call_m8wY4mPAX7PjE5i3Co7L3Oza",
+  "sessionID": "ses_3873b0f80ffeo8Y1OX1Jk2Zj7J",
+  "tool": "glob",
+  "fullOutput": "F:\\Code\\MiniGolf\\src\\firebase\\database.ts\nF:\\Code\\MiniGolf\\src\\firebase\\FirebaseUsersStore.ts\nF:\\Code\\MiniGolf\\src\\firebase\\config.ts\nF:\\Code\\MiniGolf\\src\\firebase\\FirebaseScoreStore.ts\nF:\\Code\\MiniGolf\\src\\firebase\\FirebaseLevelStore.ts\nF:\\Code\\MiniGolf\\src\\firebase\\FirebaseLeaderboardStore.ts\nF:\\Code\\MiniGolf\\src\\firebase\\FirebaseCourseStore.ts\nF:\\Code\\MiniGolf\\src\\firebase\\DatabaseCleanup.ts\nF:\\Code\\MiniGolf\\src\\firebase\\index.ts\nF:\\Code\\MiniGolf\\src\\firebase\\AdminCleanup.ts\nF:\\Code\\MiniGolf\\src\\firebase\\FirebaseSettingsStore.ts",
+  "timestamp": 1771552858424
+}

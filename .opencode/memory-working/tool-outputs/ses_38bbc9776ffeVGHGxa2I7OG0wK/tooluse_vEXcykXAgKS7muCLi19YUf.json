@@ -1,0 +1,7 @@
+{
+  "callID": "tooluse_vEXcykXAgKS7muCLi19YUf",
+  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
+  "tool": "bash",
+  "fullOutput": "warning: in the working copy of 'src/editor/filesystem.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'src/editor/importScreenshot.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'src/editor/levelEditor.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'src/main.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'src/LruCache.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'src/__tests__/LruCache.test.ts', LF will be replaced by CRLF the next time Git touches it\n D REMEDIATION_PLAN.md\nA  src/LruCache.ts\nA  src/__tests__/LruCache.test.ts\nM  src/editor/filesystem.ts\nM  src/editor/importScreenshot.ts\nM  src/editor/levelEditor.ts\nM  src/firebase/database.ts\nM  src/main.ts\n?? .opencode/\n",
+  "timestamp": 1771553153432
+}

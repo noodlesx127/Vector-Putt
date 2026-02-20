@@ -271,7 +271,7 @@ Reviewer checks:
 
 ## Wave 2B — Editor Bug Fixes
 
-**Sub-agent:** `debugger`
+**Sub-agent:** `typescript-pro`
 **Branch:** `fix/wave-2b`
 **Depends on:** Wave 1 `WAVE PASSED`
 **Parallel with:** Wave 2A (different files — no conflicts)
@@ -368,7 +368,7 @@ Reviewer checks:
 
 ## Wave 3 — Core Game Logic (`main.ts`)
 
-**Sub-agents:** `debugger` × 2 (Agent A: state/loop/rendering; Agent B: input/types/UI)
+**Sub-agents:** `typescript-pro` × 2 (Agent A: state/loop/rendering; Agent B: input/types/UI)
 **Branch:** `fix/wave-3`
 **Depends on:** Wave 2A `WAVE PASSED` AND Wave 2B `WAVE PASSED`
 **Parallel:** Agent A and Agent B may work on non-overlapping line ranges simultaneously; coordinate via branch sub-commits
@@ -700,8 +700,8 @@ Reviewer checks:
 |---|---|---|---|---|
 | **1 — Critical Security** | `typescript-pro` ×1 | F3-06, F3-07, F3-08, F3-09 (4) | Sequential (first) | `code-reviewer` |
 | **2A — Firebase Stores** | `typescript-pro` ×1 | P1-06–P1-14, P1-18–P1-19, F3-01–F3-05, F3-10–F3-13, F3-15–F3-16, F3-18–F3-19, E2-21–E2-22 (~28) | Parallel with 2B | `code-reviewer` |
-| **2B — Editor Bugs** | `debugger` ×1 | L5-01–L5-30, E2-01–E2-05, E2-11–E2-12, E2-17–E2-18 (~32) | Parallel with 2A | `code-reviewer` |
-| **3 — Core Game Logic** | `debugger` ×2 (A+B) | G4-01–G4-17, P1-01–P1-05, P1-15–P1-17, P1-21, E2-23, F3-17 (~26) | Sequential after 2 | `code-reviewer` |
+| **2B — Editor Bugs** | `typescript-pro` ×1 | L5-01–L5-30, E2-01–E2-05, E2-11–E2-12, E2-17–E2-18 (~32) | Parallel with 2A | `code-reviewer` |
+| **3 — Core Game Logic** | `typescript-pro` ×2 (A+B) | G4-01–G4-17, P1-01–P1-05, P1-15–P1-17, P1-21, E2-23, F3-17 (~26) | Sequential after 2 | `code-reviewer` |
 | **4 — Test Coverage** | `typescript-pro` ×1 | 9 new test suites, ~12 untested modules | Parallel with 5 | `code-reviewer` |
 | **5 — Cleanup & Polish** | `general` ×1 | 342 console logs, 6 stubs, 3 switch defaults, misc | Parallel with 4 | `code-reviewer` |
 | **6 — Monolith Refactor** | `refactor-planner` + `typescript-pro` | Structural debt (root cause of ~40% of bugs) | Sequential (final) | `code-reviewer` |

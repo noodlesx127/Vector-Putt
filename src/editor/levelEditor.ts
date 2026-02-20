@@ -155,6 +155,8 @@ export function rectLikeToPolygonPoints(rect: { x: number; y: number; w: number;
 
   const cx = rx + rw / 2;
   const cy = ry + rh / 2;
+  // L5-06: TL → TR → BR → BL winding (clockwise in screen space / counter-clockwise in
+  // standard math convention with y-up) for consistent polygon outward normals
   const corners = [
     { x: rx, y: ry },
     { x: rx + rw, y: ry },
@@ -1286,7 +1288,7 @@ class LevelEditorImpl implements LevelEditor {
     return env.getUserId();
   }
 
-  private pushUndoSnapshot(description: string): void {
+  private pushUndoSnapshot(description: string, clearRedo = true): void {
     if (this.isApplyingUndoRedo) return; // Don't create snapshots during undo/redo operations
     
     const snapshot = this.createSnapshot(description);
@@ -1297,8 +1299,10 @@ class LevelEditorImpl implements LevelEditor {
       this.undoStack.shift();
     }
     
-    // Clear redo stack when new action is performed
-    this.redoStack = [];
+    // Clear redo stack when new action is performed (unless explicitly suppressed, e.g. paste)
+    if (clearRedo) {
+      this.redoStack = [];
+    }
   }
 
   private applySnapshot(snapshot: EditorSnapshot): void {
@@ -1583,7 +1587,8 @@ class LevelEditorImpl implements LevelEditor {
   private pasteObjects(mouseX: number, mouseY: number): void {
     if (this.clipboard.length === 0 || !this.env) return;
     
-    this.pushUndoSnapshot(`Paste ${this.clipboard.length} object(s)`);
+    // L5-01: Preserve redo chain — paste only appends a new undo entry without wiping redo
+    this.pushUndoSnapshot(`Paste ${this.clipboard.length} object(s)`, false);
     
     const gs = this.env.getGlobalState();
     const { x: fairX, y: fairY, w: fairW, h: fairH } = this.env.fairwayRect();
@@ -4990,7 +4995,7 @@ class LevelEditorImpl implements LevelEditor {
         if (withinBounds) {
           this.isSelectionDragging = false;
           this.selectionBoxStart = null;
-          this.pushUndoSnapshot('Move selection');
+          // L5-03: Snapshot pushed at mouseup only if displacement actually occurred
           this.isDragMoving = true;
           this.dragMoveStart = { x: rx, y: ry };
           this.dragMoveOffset = { x: 0, y: 0 };
@@ -5045,7 +5050,7 @@ class LevelEditorImpl implements LevelEditor {
         // Begin drag-move (cancel marquee if it was pending)
         this.isSelectionDragging = false;
         this.selectionBoxStart = null;
-        this.pushUndoSnapshot('Move selection');
+        // L5-03: Snapshot pushed at mouseup only if displacement actually occurred
         this.isDragMoving = true;
         this.dragMoveStart = { x: rx, y: ry };
         this.dragMoveOffset = { x: 0, y: 0 };
@@ -5619,6 +5624,8 @@ class LevelEditorImpl implements LevelEditor {
       const dx = this.dragMoveOffset.x;
       const dy = this.dragMoveOffset.y;
       if (dx !== 0 || dy !== 0) {
+        // L5-03: Push undo snapshot here at mouseup, only when a real displacement occurred
+        this.pushUndoSnapshot('Move selection');
         const gs = env.getGlobalState();
         const { x: fairX, y: fairY, w: fairW, h: fairH } = env.fairwayRect();
         const clampX = (x: number) => Math.max(fairX, Math.min(fairX + fairW, x));
@@ -6476,9 +6483,11 @@ class LevelEditorImpl implements LevelEditor {
       hole: { x: this.editorLevelData.cup.x, y: this.editorLevelData.cup.y, r: this.editorLevelData.cup.r }
     });
 
-    // Reset selection and drag state after applying a level
+    // L5-05: Reset selection, drag state, and pending placement confirms on every level load/new
     this.selectedObjects = [];
     this.clearDragState();
+    this.pendingTeeConfirm = false;
+    this.pendingCupConfirm = false;
   }
 
   async newLevel(): Promise<void> {

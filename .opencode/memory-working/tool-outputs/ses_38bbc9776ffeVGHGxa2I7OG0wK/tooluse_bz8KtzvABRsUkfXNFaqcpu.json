@@ -1,0 +1,7 @@
+{
+  "callID": "tooluse_bz8KtzvABRsUkfXNFaqcpu",
+  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
+  "tool": "bash",
+  "fullOutput": "diff --git a/src/firebase/database.ts b/src/firebase/database.ts\nindex 360286e..8a21ad7 100644\n--- a/src/firebase/database.ts\n+++ b/src/firebase/database.ts\n@@ -1,6 +1,6 @@\n // Firebase Realtime Database service layer\n import { database } from './config.js';\n-import { ref, set, get, push, remove, update, onValue, off, DataSnapshot } from 'firebase/database';\n+import { ref, set, get, push, remove, update, onValue, off } from 'firebase/database';\n \n // LevelData type used by DatabaseCleanup for data validation\n export interface LevelData {\n",
+  "timestamp": 1771553142008
+}

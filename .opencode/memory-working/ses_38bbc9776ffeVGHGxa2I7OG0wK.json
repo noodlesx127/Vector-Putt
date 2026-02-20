@@ -1,0 +1,103 @@
+{
+  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
+  "slots": {
+    "error": [],
+    "decision": [],
+    "todo": [],
+    "dependency": []
+  },
+  "pool": [
+    {
+      "id": "wm_1771553602890_2bopzj2",
+      "type": "file-path",
+      "content": "levelEditor.ts",
+      "source": "tool:read",
+      "timestamp": 1771553791050,
+      "relevanceScore": 42.40556860615404,
+      "mentions": 17,
+      "lastEventCounter": 80
+    },
+    {
+      "id": "wm_1771553202618_yqnjkv8",
+      "type": "file-path",
+      "content": "database.ts",
+      "source": "tool:read",
+      "timestamp": 1771553240818,
+      "relevanceScore": 11.917883961640861,
+      "mentions": 4,
+      "lastEventCounter": 80
+    },
+    {
+      "id": "wm_1771553603000_qse7iif",
+      "type": "file-path",
+      "content": "importScreenshot.ts",
+      "source": "tool:read",
+      "timestamp": 1771553824131,
+      "relevanceScore": 11.11442220208863,
+      "mentions": 5,
+      "lastEventCounter": 80
+    },
+    {
+      "id": "wm_1771553595266_m521ccg",
+      "type": "file-path",
+      "content": "Code_Audit_Fix_Plan.md",
+      "source": "tool:read",
+      "timestamp": 1771553602879,
+      "relevanceScore": 8.927722135233903,
+      "mentions": 3,
+      "lastEventCounter": 80
+    },
+    {
+      "id": "wm_1771553595398_dqtqhwp",
+      "type": "file-path",
+      "content": "src/main.ts",
+      "source": "tool:read",
+      "timestamp": 1771553598972,
+      "relevanceScore": 5.954097518909167,
+      "mentions": 2,
+      "lastEventCounter": 80
+    },
+    {
+      "id": "wm_1771553602899_gzhuyyc",
+      "type": "file-path",
+      "content": "filesystem.ts",
+      "source": "tool:read",
+      "timestamp": 1771553672633,
+      "relevanceScore": 5.834084872689314,
+      "mentions": 2,
+      "lastEventCounter": 80
+    },
+    {
+      "id": "wm_1771553202581_w1zmzo4",
+      "type": "file-path",
+      "content": "Firebase.test.ts",
+      "source": "tool:read",
+      "timestamp": 1771553202580,
+      "relevanceScore": 2.9796779857200812,
+      "mentions": 1,
+      "lastEventCounter": 80
+    },
+    {
+      "id": "wm_1771553595277_gc0v9ta",
+      "type": "file-path",
+      "content": "docs/BUG_SWEEP.md",
+      "source": "tool:read",
+      "timestamp": 1771553595266,
+      "relevanceScore": 2.979212552112951,
+      "mentions": 1,
+      "lastEventCounter": 80
+    },
+    {
+      "id": "wm_1771553595381_5pasbns",
+      "type": "file-path",
+      "content": "CODE_AUDIT.md",
+      "source": "tool:read",
+      "timestamp": 1771553595266,
+      "relevanceScore": 2.97888964184867,
+      "mentions": 1,
+      "lastEventCounter": 80
+    }
+  ],
+  "eventCounter": 82,
+  "updatedAt": "2026-02-20T02:19:54.254Z"
+}

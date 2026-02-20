@@ -1,0 +1,73 @@
+{
+  "sessionID": "ses_3873b0f80ffeo8Y1OX1Jk2Zj7J",
+  "slots": {
+    "error": [],
+    "decision": [],
+    "todo": [],
+    "dependency": []
+  },
+  "pool": [
+    {
+      "id": "wm_1771552858424_sg17luh",
+      "type": "file-path",
+      "content": "database.ts",
+      "source": "tool:glob",
+      "timestamp": 1771552860604,
+      "relevanceScore": 3.87157012734375,
+      "mentions": 2,
+      "lastEventCounter": 8
+    },
+    {
+      "id": "wm_1771552858439_i7by4em",
+      "type": "file-path",
+      "content": "config.ts",
+      "source": "tool:glob",
+      "timestamp": 1771552864654,
+      "relevanceScore": 2.7980209375,
+      "mentions": 2,
+      "lastEventCounter": 8
+    },
+    {
+      "id": "wm_1771552858432_10u75n8",
+      "type": "file-path",
+      "content": "FirebaseUsersStore.ts",
+      "source": "tool:glob",
+      "timestamp": 1771552858424,
+      "relevanceScore": 2.453317796875,
+      "mentions": 1,
+      "lastEventCounter": 8
+    },
+    {
+      "id": "wm_1771552858445_y7xp81z",
+      "type": "file-path",
+      "content": "FirebaseScoreStore.ts",
+      "source": "tool:glob",
+      "timestamp": 1771552858424,
+      "relevanceScore": 2.11531875,
+      "mentions": 1,
+      "lastEventCounter": 8
+    },
+    {
+      "id": "wm_1771552858451_gei4oxu",
+      "type": "file-path",
+      "content": "FirebaseLevelStore.ts",
+      "source": "tool:glob",
+      "timestamp": 1771552858424,
+      "relevanceScore": 1.900375,
+      "mentions": 1,
+      "lastEventCounter": 8
+    },
+    {
+      "id": "wm_1771552860613_7efaofi",
+      "type": "file-path",
+      "content": "./config.js",
+      "source": "tool:read",
+      "timestamp": 1771552860604,
+      "relevanceScore": 1.35,
+      "mentions": 1,
+      "lastEventCounter": 8
+    }
+  ],
+  "eventCounter": 8,
+  "updatedAt": "2026-02-20T02:01:04.654Z"
+}

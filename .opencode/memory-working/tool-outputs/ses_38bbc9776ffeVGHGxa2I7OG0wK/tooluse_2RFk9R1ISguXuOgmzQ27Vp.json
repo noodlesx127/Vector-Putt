@@ -1,0 +1,7 @@
+{
+  "callID": "tooluse_2RFk9R1ISguXuOgmzQ27Vp",
+  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
+  "tool": "bash",
+  "fullOutput": "355:  openLoadPicker(): Promise<void>;\n4182:        this.pendingTeeConfirm = false;\n4193:        this.pendingCupConfirm = false;\n4519:            this.pendingTeeConfirm = false;\n4520:            this.pendingCupConfirm = false;\n4527:            this.pendingTeeConfirm = false;\n4528:            this.pendingCupConfirm = false;\n4600:              void this.openLoadPicker().catch((e: unknown) => { console.error('openLoadPicker failed', e); try { this.env?.showToast('Load failed'); } catch {} });\n6453:  private applyLevelToEnv(level: any, env: EditorEnv): void {\n6515:    this.applyLevelToEnv(newLevel, env);\n6640:  async openLoadPicker(): Promise<void> {\n6700:      this.applyLevelToEnv(fixed, env);\n6801:    this.applyLevelToEnv(fixed, env);\n6865:    this.applyLevelToEnv(fixed, env);\n6901:    this.applyLevelToEnv(fixed, env);\n6922:          this.applyLevelToEnv(fixed, env);\n6980:          this.applyLevelToEnv(fixed, env);\n7203:    this.pendingTeeConfirm = false;\n7204:    this.pendingCupConfirm = false;\n",
+  "timestamp": 1771553710433
+}

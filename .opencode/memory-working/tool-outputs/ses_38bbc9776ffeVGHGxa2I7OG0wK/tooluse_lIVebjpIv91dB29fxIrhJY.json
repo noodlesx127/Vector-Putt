@@ -1,0 +1,7 @@
+{
+  "callID": "tooluse_lIVebjpIv91dB29fxIrhJY",
+  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
+  "tool": "bash",
+  "fullOutput": "135:export async function saveLevelToFilesystem(\n141:    return saveLevelAsDownload(levelData, filename);\n176:    console.error('saveLevelToFilesystem: failed to save to filesystem:', msg);\n188:export function saveLevelAsDownload(levelData: any, filename: string): boolean {\n202:    console.error('saveLevelAsDownload: failed to download level:', msg);\n",
+  "timestamp": 1771553667201
+}

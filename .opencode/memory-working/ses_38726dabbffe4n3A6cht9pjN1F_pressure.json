@@ -1,0 +1,24 @@
+{
+  "sessionID": "ses_38726dabbffe4n3A6cht9pjN1F",
+  "modelID": "claude-sonnet-4.6",
+  "providerID": "github-copilot",
+  "limits": {
+    "context": 128000,
+    "output": 32000
+  },
+  "calculated": {
+    "maxOutputTokens": 32000,
+    "reserved": 20000,
+    "usable": 96000
+  },
+  "current": {
+    "totalTokens": 63080,
+    "pressure": 0.6570833333333334,
+    "level": "safe"
+  },
+  "thresholds": {
+    "moderate": 72000,
+    "high": 86400
+  },
+  "updatedAt": "2026-02-20T02:22:21.691Z"
+}

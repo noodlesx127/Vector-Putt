@@ -1,0 +1,21 @@
+{
+  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
+  "blocks": {
+    "goal": {
+      "value": "Wave 2B remaining: E2-11/12 (filesystem throw), E2-17 (import phases), console.log cleanup, then test+build verify.",
+      "charLimit": 1000,
+      "lastModified": "2026-02-20T02:19:51.021Z"
+    },
+    "progress": {
+      "value": "## Wave 2A — COMPLETE (merged to main)\n## Wave 2B (branch: fix/wave-2b) — IN PROGRESS\n✅ 43f8f0e: editor safety (L5-04/09/14/20), LruCache G4-11, dt clamp G4-07, IndexedDB L5-14\n✅ L5-01/03: pushUndoSnapshot clearRedo param; pasteObjects preserves redo chain\n✅ L5-06/08: CCW winding in rectLikeToPolygonPoints; shoelace wrap fix in importScreenshot.ts\n✅ L5-05: applyLevelToEnv clears pendingTee/CupConfirm flags\n\n## Wave 2B Remaining\n⏳ E2-11/12: filesystem.ts — saveLevelToFilesystem/saveLevelAsDownload should throw instead of return false; callers in levelEditor.ts show detailed toasts\n⏳ E2-17: importLevelFromScreenshot — break monolithic try/catch into labelled phases (file-read, decode, contour, classify)\n⏳ Cleanup: remove console.log in openCourseCreator, openLoadPicker, openDeletePicker\n⏳ Verify: npm run test && npm run build\n\n## Next Steps\n1. Read filesystem.ts to confirm current throw-vs-return pattern\n2. Refactor filesystem exports (E2-11/12)\n3. Update levelEditor.ts callers for detailed toasts\n4. Refactor importScreenshot.ts monolithic catch (E2-17)\n5. Remove stray console.logs\n6. npm run test && npm run build\n",
+      "charLimit": 2000,
+      "lastModified": "2026-02-20T02:19:46.459Z"
+    },
+    "context": {
+      "value": "Repo: F:\\Code\\MiniGolf\nCurrently on: fix/wave-2b\nKey branches: fix/wave-2a, fix/wave-2b, main\nMisplaced commit: d79f146 is on fix/wave-2b but contains wave-2a fixes — must cherry-pick to fix/wave-2a\nStashes: stash@{0} and stash@{1} are WIP on fix/wave-2a (2cf5b3e), stash@{2-3} on fix/wave-2b\nKey files:\n  - src/firebase/database.ts, DatabaseCleanup.ts, FirebaseLeaderboardStore.ts, FirebaseScoreStore.ts, FirebaseUsersStore.ts\n  - src/editor/levelEditor.ts, filesystem.ts, importScreenshot.ts\n  - src/__tests__/Firebase.test.ts, LruCache.test.ts\n  - src/LruCache.ts (new, untracked)\n  - Code_Audit_Fix_Plan.md (master roadmap)",
+      "charLimit": 1500,
+      "lastModified": "2026-02-20T02:03:22.085Z"
+    }
+  },
+  "updatedAt": "2026-02-20T02:19:51.021Z"
+}

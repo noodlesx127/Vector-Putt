@@ -1,0 +1,7 @@
+{
+  "callID": "tooluse_RwiV6nZaFyvdNXy6R9IThq",
+  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
+  "tool": "read",
+  "fullOutput": "<path>F:\\Code\\MiniGolf\\src\\editor\\levelEditor.ts</path>\n<type>file</type>\n<content>5620:     // Finish drag-move by applying accumulated offset\n5621:     if (this.isDragMoving && this.dragMoveStart) {\n5622:       const dx = this.dragMoveOffset.x;\n5623:       const dy = this.dragMoveOffset.y;\n5624:       if (dx !== 0 || dy !== 0) {\n5625:         const gs = env.getGlobalState();\n5626:         const { x: fairX, y: fairY, w: fairW, h: fairH } = env.fairwayRect();\n5627:         const clampX = (x: number) => Math.max(fairX, Math.min(fairX + fairW, x));\n5628:         const clampY = (y: number) => Math.max(fairY, Math.min(fairY + fairH, y));\n5629:         const gridOn = (() => { try { return this.showGrid && env.getShowGrid(); } catch { return false; } })();\n5630:         const gridSize = (() => { try { return env.getGridSize(); } catch { return this.gridSize; } })();\n5631:         const snap = (n: number) => gridOn ? Math.round(n / gridSize) * gridSize : n;\n5632: \n5633:         for (const so of this.selectedObjects) {\n5634:           const t = so.type as any;\n\n(Showing lines 5620-5634 of 7592. Use offset=5635 to continue.)\n</content>",
+  "timestamp": 1771553791046
+}

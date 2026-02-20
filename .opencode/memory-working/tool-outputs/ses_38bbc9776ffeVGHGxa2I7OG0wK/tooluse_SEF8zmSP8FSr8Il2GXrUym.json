@@ -1,0 +1,7 @@
+{
+  "callID": "tooluse_SEF8zmSP8FSr8Il2GXrUym",
+  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
+  "tool": "core_memory_read",
+  "fullOutput": "📭 No core memory exists for this session yet.\n\nUse core_memory_update to create memory blocks.",
+  "timestamp": 1771552974305
+}

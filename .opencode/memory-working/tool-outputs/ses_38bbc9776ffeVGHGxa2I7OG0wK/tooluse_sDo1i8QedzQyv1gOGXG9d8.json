@@ -1,0 +1,7 @@
+{
+  "callID": "tooluse_sDo1i8QedzQyv1gOGXG9d8",
+  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
+  "tool": "bash",
+  "fullOutput": "[fix/wave-2b 43f8f0e] fix(wave-2b): editor safety, LRU cache, dt clamp, IndexedDB handle persistence\n 7 files changed, 442 insertions(+), 127 deletions(-)\n create mode 100644 src/LruCache.ts\n create mode 100644 src/__tests__/LruCache.test.ts\n",
+  "timestamp": 1771553167184
+}

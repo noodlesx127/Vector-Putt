@@ -4064,7 +4064,7 @@ async function startCourseFromFile(courseJsonPath: string): Promise<void> {
       // Ensure first two levels are loaded before switching to play
       await Promise.all([
         loadLevel(levelPaths[0]),
-        (levelPaths[1] ? fetch(levelPaths[1]).then((r) => r.json()).then((lvl: Level) => { levelCache.set(levelPaths[1], lvl); }).catch(() => {}) : Promise.resolve())
+        (levelPaths[1] ? fetch(levelPaths[1]).then((r) => r.json()).then((lvl: Level) => { levelCache.set(levelPaths[1], lvl); }).catch(() => { /* non-critical prefetch: failure is safe to ignore, level will be fetched on demand */ }) : Promise.resolve())
       ]);
       // Set state to play after content is ready
       gameState = 'play';
@@ -4505,7 +4505,7 @@ canvas.addEventListener('mousedown', (e) => {
         changelogLines = wrapChangelog(ctx, (changelogText ?? '').toString(), cr.w);
         ctx.restore();
         changelogScrollY = 0;
-      }).catch(() => {});
+      }).catch(() => { /* non-critical: changelog display failure should not break menu */ });
       return;
     }
   }
@@ -5545,8 +5545,101 @@ canvas.addEventListener('click', (e) => {
   }
 });
 
-// Scroll wheel support (changelog, level management)
-canvas.addEventListener('wheel', (e) => {
+// Single canvas wheel dispatcher — handles all scroll/zoom behaviours.
+// Registered once with { capture: true, passive: false } so overlay branches
+// can call preventDefault() before game-state branches see the event.
+function handleCanvasWheel(e: WheelEvent): void {
+  // --- Overlay branch (highest priority, mirrors former handleOverlayWheel) ---
+  if (isOverlayActive()) {
+    if (uiOverlay.kind === 'dndList') {
+      try { e.preventDefault(); } catch {}
+      try { e.stopPropagation(); } catch {}
+      const scrollDelta = e.deltaY > 0 ? 1 : -1;
+      const items = uiOverlay.listItems ?? [];
+      const maxScroll = Math.max(0, items.length - 8);
+      uiOverlay.dndScroll = Math.max(0, Math.min(maxScroll, (uiOverlay.dndScroll ?? 0) + scrollDelta));
+      return;
+    }
+    if (uiOverlay.kind === 'courseEditor') {
+      try { e.preventDefault(); } catch {}
+      try { e.stopPropagation(); } catch {}
+      const scrollDelta = e.deltaY > 0 ? 1 : -1;
+      const levels = uiOverlay.courseData?.levelIds || [];
+      const rowHeight = 40;
+      const listHeight = Math.min(600, HEIGHT - 120) - 200;
+      const maxVisibleRows = Math.floor(listHeight / rowHeight);
+      const maxScroll = Math.max(0, levels.length - maxVisibleRows);
+      uiOverlay.scrollOffset = Math.max(0, Math.min(maxScroll, (uiOverlay.scrollOffset ?? 0) + scrollDelta));
+      return;
+    }
+    if (uiOverlay.kind === 'courseCreator') {
+      try { e.preventDefault(); } catch {}
+      try { e.stopPropagation(); } catch {}
+      const scrollDelta = e.deltaY > 0 ? 1 : -1;
+      const courses = uiOverlay.courseList || [];
+      const totalItems = courses.length + 1;
+      const rowHeight = 40;
+      const listHeight = Math.min(600, HEIGHT - 120) - 200;
+      const maxVisibleRows = Math.floor(listHeight / rowHeight);
+      const maxScroll = Math.max(0, totalItems - maxVisibleRows);
+      uiOverlay.courseScrollOffset = Math.max(0, Math.min(maxScroll, (uiOverlay.courseScrollOffset ?? 0) + scrollDelta));
+      return;
+    }
+    if (uiOverlay.kind === 'loadLevels') {
+      try { e.preventDefault(); } catch {}
+      try { e.stopPropagation(); } catch {}
+      const scrollDelta = e.deltaY > 0 ? 1 : -1;
+      const all = uiOverlay.loadLevels ?? [];
+      const rowH = 34;
+      const listH = Math.min(600, HEIGHT - 120) - 200;
+      const maxRows = Math.max(1, Math.floor(listH / rowH));
+      const active = uiOverlay.loadFilter || 'all';
+      const query = (uiOverlay.loadSearch || '').toLowerCase().trim();
+      const bySource = all.filter(it => (active === 'all') ? true : it.source === active);
+      const filteredLen = query
+        ? bySource.filter(it => (
+            (it.title || '').toLowerCase().includes(query) ||
+            (it.author || '').toLowerCase().includes(query)
+          )).length
+        : bySource.length;
+      const maxScroll = Math.max(0, filteredLen - maxRows);
+      uiOverlay.scrollOffset = Math.max(0, Math.min(maxScroll, (uiOverlay.scrollOffset ?? 0) + scrollDelta));
+      return;
+    }
+    // No scrollable overlay — nothing to do.
+    return;
+  }
+
+  // --- Course select branch (mirrors former handleCourseSelectWheel) ---
+  if (gameState === 'course') {
+    try { e.preventDefault(); } catch {}
+    try { e.stopPropagation(); } catch {}
+    const scrollDelta = e.deltaY > 0 ? 1 : -1;
+    const courses = courseSelectState.courses;
+    const rowHeight = 40;
+    const listHeight = Math.min(600, HEIGHT - 120) - 200;
+    const maxVisibleRows = Math.floor(listHeight / rowHeight);
+    const maxScroll = Math.max(0, courses.length - maxVisibleRows);
+    courseSelectState.scrollOffset = Math.max(0, Math.min(maxScroll, courseSelectState.scrollOffset + scrollDelta));
+    return;
+  }
+
+  // --- User levels branch (mirrors former handleUserLevelsWheel) ---
+  if (gameState === 'userLevels') {
+    try { e.preventDefault(); } catch {}
+    try { e.stopPropagation(); } catch {}
+    const scrollDelta = e.deltaY > 0 ? 1 : -1;
+    const rowHeight = 40;
+    const listHeight = Math.min(600, HEIGHT - 120) - 160;
+    const maxVisibleRows = Math.floor(listHeight / rowHeight);
+    const maxScroll = Math.max(0, filteredUserLevelsList.length - maxVisibleRows);
+    if (userLevelsState) {
+      userLevelsState.scrollOffset = Math.max(0, Math.min(maxScroll, userLevelsState.scrollOffset + scrollDelta));
+    }
+    return;
+  }
+
+  // --- Game-state scroll branches (mirrors former inline handler) ---
   if (gameState === 'summary' && summaryMode === 'course') {
     e.preventDefault();
     const layout = getSummaryLayout();
@@ -5568,7 +5661,6 @@ canvas.addEventListener('wheel', (e) => {
     clampChangelogScroll();
     return;
   }
-  
   if (gameState === 'levelManagement') {
     e.preventDefault();
     const scrollDelta = Math.sign(e.deltaY);
@@ -5594,7 +5686,8 @@ canvas.addEventListener('wheel', (e) => {
     usersState.scrollOffset = Math.max(0, Math.min(maxScroll, usersState.scrollOffset + delta));
     return;
   }
-}, { passive: false });
+}
+canvas.addEventListener('wheel', handleCanvasWheel, { capture: true, passive: false });
 
 // Dev-only: toggle bank-shot preview (robust across targets with per-event guard)
 function handleDevPreviewToggle(e: KeyboardEvent): void {
@@ -10357,99 +10450,9 @@ function renderGlobalOverlays(): void {
   }
 }
 
-// Support wheel scrolling for DnD list, Course Editor, Course Creator, and Course Select
-function handleOverlayWheel(e: WheelEvent): void {
-  if (!isOverlayActive()) return;
-  
-  if (uiOverlay.kind === 'dndList') {
-    try { e.preventDefault(); } catch {}
-    try { e.stopPropagation(); } catch {}
-    const scrollDelta = e.deltaY > 0 ? 1 : -1;
-    const items = uiOverlay.listItems ?? [];
-    const maxScroll = Math.max(0, items.length - 8); // Assume 8 visible items
-    uiOverlay.dndScroll = Math.max(0, Math.min(maxScroll, (uiOverlay.dndScroll ?? 0) + scrollDelta));
-    return;
-  }
-  
-  if (uiOverlay.kind === 'courseEditor') {
-    try { e.preventDefault(); } catch {}
-    try { e.stopPropagation(); } catch {}
-    const scrollDelta = e.deltaY > 0 ? 1 : -1;
-    const levels = uiOverlay.courseData?.levelIds || [];
-    const rowHeight = 40;
-    const listHeight = Math.min(600, HEIGHT - 120) - 200; // Panel height minus title/buttons
-    const maxVisibleRows = Math.floor(listHeight / rowHeight);
-    const maxScroll = Math.max(0, levels.length - maxVisibleRows);
-    uiOverlay.scrollOffset = Math.max(0, Math.min(maxScroll, (uiOverlay.scrollOffset ?? 0) + scrollDelta));
-    return;
-  }
-  
-  if (uiOverlay.kind === 'courseCreator') {
-    try { e.preventDefault(); } catch {}
-    try { e.stopPropagation(); } catch {}
-    const scrollDelta = e.deltaY > 0 ? 1 : -1;
-    const courses = uiOverlay.courseList || [];
-    const totalItems = courses.length + 1; // +1 for "New Course" item
-    const rowHeight = 40;
-    const listHeight = Math.min(600, HEIGHT - 120) - 200; // Panel height minus title/buttons
-    const maxVisibleRows = Math.floor(listHeight / rowHeight);
-    const maxScroll = Math.max(0, totalItems - maxVisibleRows);
-    uiOverlay.courseScrollOffset = Math.max(0, Math.min(maxScroll, (uiOverlay.courseScrollOffset ?? 0) + scrollDelta));
-    return;
-  }
-  if (uiOverlay.kind === 'loadLevels') {
-    try { e.preventDefault(); } catch {}
-    try { e.stopPropagation(); } catch {}
-    const scrollDelta = e.deltaY > 0 ? 1 : -1;
-    const all = uiOverlay.loadLevels ?? [];
-    // Estimate rows similar to renderer
-    const rowH = 34;
-    const listH = Math.min(600, HEIGHT - 120) - 200;
-    const maxRows = Math.max(1, Math.floor(listH / rowH));
-    const active = uiOverlay.loadFilter || 'all';
-    const query = (uiOverlay.loadSearch || '').toLowerCase().trim();
-    const bySource = all.filter(it => (active === 'all') ? true : it.source === active);
-    const filteredLen = query ? bySource.filter(it => ((it.title || '').toLowerCase().includes(query) || (it.author || '').toLowerCase().includes(query))).length : bySource.length;
-    const maxScroll = Math.max(0, filteredLen - maxRows);
-    uiOverlay.scrollOffset = Math.max(0, Math.min(maxScroll, (uiOverlay.scrollOffset ?? 0) + scrollDelta));
-    return;
-  }
-}
-
-// Course Select wheel scrolling
-function handleCourseSelectWheel(e: WheelEvent): void {
-  if (gameState !== 'course') return;
-  try { e.preventDefault(); } catch {}
-  try { e.stopPropagation(); } catch {}
-  
-  const scrollDelta = e.deltaY > 0 ? 1 : -1;
-  const courses = courseSelectState.courses;
-  const rowHeight = 40;
-  const listHeight = Math.min(600, HEIGHT - 120) - 200; // Panel height minus title/buttons
-  const maxVisibleRows = Math.floor(listHeight / rowHeight);
-  const maxScroll = Math.max(0, courses.length - maxVisibleRows);
-  courseSelectState.scrollOffset = Math.max(0, Math.min(maxScroll, courseSelectState.scrollOffset + scrollDelta));
-}
-try { canvas.addEventListener('wheel', handleOverlayWheel as any, { capture: true, passive: false }); } catch {}
-try { canvas.addEventListener('wheel', handleCourseSelectWheel as any, { capture: true, passive: false }); } catch {}
-
-// User Levels wheel scrolling
-function handleUserLevelsWheel(e: WheelEvent): void {
-  if (gameState !== 'userLevels') return;
-  try { e.preventDefault(); } catch {}
-  try { e.stopPropagation(); } catch {}
-  
-  const scrollDelta = e.deltaY > 0 ? 1 : -1;
-  const rowHeight = 40;
-  const listHeight = Math.min(600, HEIGHT - 120) - 160; // Panel height minus title/search/filters
-  const maxVisibleRows = Math.floor(listHeight / rowHeight);
-  const maxScroll = Math.max(0, filteredUserLevelsList.length - maxVisibleRows);
-  
-  if (userLevelsState) {
-    userLevelsState.scrollOffset = Math.max(0, Math.min(maxScroll, userLevelsState.scrollOffset + scrollDelta));
-  }
-}
-try { canvas.addEventListener('wheel', handleUserLevelsWheel as any, { capture: true, passive: false }); } catch {}
+// handleCanvasWheel (defined near line 5548) is the single wheel dispatcher for all scroll
+// behaviours. The three former standalone handlers (handleOverlayWheel, handleCourseSelectWheel,
+// handleUserLevelsWheel) and their addEventListener calls have been consolidated there.
 
 // Dev-only: open test overlay with Shift+T (gated by isDevBuild, called from handleGlobalKeyDown)
 let devTestOverlay: (() => void) | null = null;
@@ -10694,7 +10697,7 @@ function preloadLevelByIndex(i: number): void {
   fetch(path)
     .then((res) => res.json())
     .then((lvl: Level) => { levelCache.set(path, lvl); })
-    .catch(() => {});
+    .catch(() => { /* non-critical prefetch: level will be fetched on demand if cache miss */ });
 
 }
 

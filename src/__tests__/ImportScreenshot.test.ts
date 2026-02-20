@@ -10,6 +10,7 @@ import {
   expandOrFallback,
   detectCup,
   traceContours,
+  traceContoursAsync,
   simplifyPolygon,
   type Thresholds,
 } from '../editor/importScreenshot';

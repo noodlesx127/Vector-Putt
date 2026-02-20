@@ -534,7 +534,7 @@ Reviewer checks:
 
 ## Wave 5 — Cleanup & Polish
 
-**Sub-agent:** `general`
+**Sub-agent:** `typescript-pro`
 **Branch:** `fix/wave-5`
 **Depends on:** Wave 3 `WAVE PASSED`
 **Parallel with:** Wave 4
@@ -703,7 +703,7 @@ Reviewer checks:
 | **2B — Editor Bugs** | `typescript-pro` ×1 | L5-01–L5-30, E2-01–E2-05, E2-11–E2-12, E2-17–E2-18 (~32) | Parallel with 2A | `code-reviewer` |
 | **3 — Core Game Logic** | `typescript-pro` ×2 (A+B) | G4-01–G4-17, P1-01–P1-05, P1-15–P1-17, P1-21, E2-23, F3-17 (~26) | Sequential after 2 | `code-reviewer` |
 | **4 — Test Coverage** | `typescript-pro` ×1 | 9 new test suites, ~12 untested modules | Parallel with 5 | `code-reviewer` |
-| **5 — Cleanup & Polish** | `general` ×1 | 342 console logs, 6 stubs, 3 switch defaults, misc | Parallel with 4 | `code-reviewer` |
+| **5 — Cleanup & Polish** | `typescript-pro` ×1 | 342 console logs, 6 stubs, 3 switch defaults, misc | Parallel with 4 | `code-reviewer` |
 | **6 — Monolith Refactor** | `refactor-planner` + `typescript-pro` | Structural debt (root cause of ~40% of bugs) | Sequential (final) | `code-reviewer` |
 
 **Total documented findings addressed:** 109

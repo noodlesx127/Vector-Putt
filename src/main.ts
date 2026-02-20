@@ -82,6 +82,10 @@ type SavedLevelV1 = { id: string; level: Level };
 type LevelsDocV1 = { version: 1; levels: SavedLevelV1[] };
 const LS_LEVELS_KEY = 'vp.levels.v1';
 
+// System/built-in author identity constants
+const SYSTEM_AUTHOR_ID = 'system' as const;
+const SYSTEM_AUTHOR_NAME = 'Game Developer' as const;
+
 // Filesystem integration
 type LevelSource = 'localStorage' | 'filesystem' | 'firebase';
 type LevelEntry = {
@@ -483,7 +487,7 @@ function showUiCourseCreator(courseList: Array<{ id: string; title: string; leve
 }
 
 // Overlay input handling
-function handleOverlayKey(e: KeyboardEvent) {
+function handleOverlayKey(e: KeyboardEvent): void {
   if (!isOverlayActive()) return;
   try { e.preventDefault(); } catch {}
   try { e.stopPropagation(); } catch {}
@@ -759,7 +763,7 @@ function handleOverlayKey(e: KeyboardEvent) {
 // handleOverlayKey is called via handleGlobalKeyDown (registered once at bottom of file)
 
 // Swallow keyup/keypress when an overlay is active so other global handlers don't fire
-function swallowOverlayKey(e: KeyboardEvent) {
+function swallowOverlayKey(e: KeyboardEvent): void {
   if (!isOverlayActive()) return;
   try { e.preventDefault(); } catch {}
   try { e.stopPropagation(); } catch {}
@@ -778,7 +782,7 @@ let overlayHotspots: OverlayHotspot[] = [];
 type CourseSelectHotspot = { kind: 'courseItem' | 'btn'; index?: number; action?: string; x: number; y: number; w: number; h: number };
 let courseSelectHotspots: CourseSelectHotspot[] = [];
 
-function handleOverlayMouseDown(e: MouseEvent) {
+function handleOverlayMouseDown(e: MouseEvent): void {
   if (!isOverlayActive()) return;
   // Swallow clicks when an overlay is active so underlying UI doesn't receive them
   try { e.preventDefault(); } catch {}
@@ -1237,7 +1241,7 @@ function handleOverlayMouseDown(e: MouseEvent) {
 canvas.addEventListener('mousedown', handleOverlayMouseDown, { capture: true });
 canvas.addEventListener('mousemove', handleOverlayMouseMove, { capture: true });
 
-function handleOverlayMouseMove(e: MouseEvent) {
+function handleOverlayMouseMove(e: MouseEvent): void {
   if (!isOverlayActive()) return;
   try { e.preventDefault(); } catch {}
   try { e.stopPropagation(); } catch {}
@@ -1341,7 +1345,7 @@ function handleOverlayMouseMove(e: MouseEvent) {
 }
 
 
-function handleOverlayMouseUp(e: MouseEvent) {
+function handleOverlayMouseUp(e: MouseEvent): void {
   if (!isOverlayActive()) return;
   try { e.preventDefault(); } catch {}
   try { e.stopPropagation(); } catch {}
@@ -2241,7 +2245,7 @@ canvas.addEventListener('mousedown', () => {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // Letterbox scaling to fit window while keeping aspect
-function resize() {
+function resize(): void {
   const container = canvas.parentElement as HTMLElement;
   const ww = container.clientWidth;
   const wh = container.clientHeight;
@@ -2783,7 +2787,7 @@ let aimCurrent = { x: 0, y: 0 };
 let debugPathPreview = false;
 
 // UI: Menu button in HUD (toggles pause)
-function getMenuRect() {
+function getMenuRect(): { x: number; y: number; w: number; h: number } {
   const w = 72, h = 22;
   const x = 12; // left margin inside HUD
   const y = 5;  // within HUD strip
@@ -2791,7 +2795,7 @@ function getMenuRect() {
 }
 
 // UI: Pause panel rectangle
-function getPausePanelRect() {
+function getPausePanelRect(): { x: number; y: number; w: number; h: number } {
   // Standard 800x600 panel centered with safe margins (per UI_Design.md)
   const panelW = Math.min(800, WIDTH - 80);
   const panelH = Math.min(600, HEIGHT - 120);
@@ -2803,7 +2807,7 @@ function getPausePanelRect() {
 }
 
 // UI: Replay button on Pause overlay
-function getPauseReplayRect() {
+function getPauseReplayRect(): { x: number; y: number; w: number; h: number } {
   const { x: px, y: py, w: pw, h: ph } = getPausePanelRect();
   const w = 120, h = 28;
   const gap = 16;
@@ -2814,7 +2818,7 @@ function getPauseReplayRect() {
 }
 
 // UI: Close button on Pause overlay
-function getPauseCloseRect() {
+function getPauseCloseRect(): { x: number; y: number; w: number; h: number } {
   const { x: px, y: py, w: pw, h: ph } = getPausePanelRect();
   const w = 120, h = 28;
   const x = px + pw / 2 + 8; // right of center in bottom row
@@ -2823,7 +2827,7 @@ function getPauseCloseRect() {
 }
 
 // UI: Back to Main Menu button on Pause overlay (centered above bottom buttons)
-function getPauseBackRect() {
+function getPauseBackRect(): { x: number; y: number; w: number; h: number } {
   const { x: px, y: py, w: pw, h: ph } = getPausePanelRect();
   const w = 180, h = 28;
   const x = px + pw / 2 - w / 2;
@@ -2831,7 +2835,7 @@ function getPauseBackRect() {
   return { x, y, w, h };
 }
 // UI: Options button on Pause overlay (above bottom row)
-function getPauseOptionsRect() {
+function getPauseOptionsRect(): { x: number; y: number; w: number; h: number } {
   const { x: px, y: py, w: pw, h: ph } = getPausePanelRect();
   const w = 140, h = 28;
   const x = px + pw / 2 - w / 2;
@@ -3841,6 +3845,10 @@ function handleSummaryAction(action: SummaryHotspot['action']): void {
       gameState = 'course';
       resetSummaryHotspots();
       break;
+    default: {
+      const _exhaustive: never = action;
+      throw new Error(`Unhandled case: ${String(_exhaustive)}`);
+    }
   }
 }
 
@@ -3900,7 +3908,7 @@ let isChangelogDragging = false;
 let changelogDragStartY = 0;
 let changelogScrollStartY = 0;
 
-function getChangelogBackRect() {
+function getChangelogBackRect(): { x: number; y: number; w: number; h: number } {
   const panelW = Math.min(800, WIDTH - 80);
   const panelH = Math.min(600, HEIGHT - 120);
   const pad = 20;
@@ -3915,7 +3923,7 @@ function getChangelogBackRect() {
 }
 
 // Changelog content viewport
-function getChangelogContentRect() {
+function getChangelogContentRect(): { x: number; y: number; w: number; h: number } {
   const panelW = Math.min(800, WIDTH - 80);
   const panelH = Math.min(600, HEIGHT - 120);
   const pad = 20;
@@ -3989,7 +3997,7 @@ function wrapChangelog(context: CanvasRenderingContext2D, text: string, maxWidth
   }
   return wrapped;
 }
-function advanceAfterSunk() {
+function advanceAfterSunk(): void {
   if (transitioning) return;
   transitioning = true;
   lastAdvanceFromSunkMs = (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -4093,7 +4101,7 @@ async function loadCoursesFromFirebase(): Promise<void> {
     // Add dev levels as a fallback course
     const devLevelsEntry = await firebaseManager.levels.getAllLevels(undefined);
     const devEntries = devLevelsEntry.filter((e: any) => {
-      try { return (e?.data?.meta?.authorId === 'system') || (e?.author === 'Game Developer'); } catch { return false; }
+      try { return (e?.data?.meta?.authorId === SYSTEM_AUTHOR_ID) || (e?.author === SYSTEM_AUTHOR_NAME); } catch { return false; }
     });
     
     if (devEntries.length > 0) {
@@ -4125,7 +4133,7 @@ async function startDevCourseFromFirebase(): Promise<void> {
   const entries = await firebaseManager.levels.getAllLevels(undefined);
   // Heuristic: Dev/bundled levels authored by system
   const devEntries = entries.filter((e: any) => {
-    try { return (e?.data?.meta?.authorId === 'system') || (e?.author === 'Game Developer'); } catch { return false; }
+    try { return (e?.data?.meta?.authorId === SYSTEM_AUTHOR_ID) || (e?.author === SYSTEM_AUTHOR_NAME); } catch { return false; }
   });
   if (devEntries.length === 0) {
     showUiToast('No dev levels found in Firebase', 3000);
@@ -4221,7 +4229,7 @@ async function startFirebaseCourse(courseData: any): Promise<void> {
 }
 
 // Main Menu layout helpers (panelized)
-function getMainPanelRect() {
+function getMainPanelRect(): { x: number; y: number; w: number; h: number; pad: number } {
   const panelW = Math.min(800, WIDTH - 80);
   const panelH = Math.min(600, HEIGHT - 120);
   const panelX = Math.floor(WIDTH / 2 - panelW / 2);
@@ -4229,21 +4237,21 @@ function getMainPanelRect() {
   const pad = 20;
   return { x: panelX, y: panelY, w: panelW, h: panelH, pad };
 }
-function getMainStartRect() {
+function getMainStartRect(): { x: number; y: number; w: number; h: number } {
   const p = getMainPanelRect();
   const w = 200, h = 36;
   const x = p.x + Math.floor((p.w - w) / 2);
   const y = p.y + p.pad + 48 + 220; // push buttons down to keep gap below username
   return { x, y, w, h };
 }
-function getMainLevelEditorRect() {
+function getMainLevelEditorRect(): { x: number; y: number; w: number; h: number } {
   const s = getMainStartRect();
   const w = s.w, h = 32; // secondary action size
   const x = s.x;
   const y = s.y + 50;
   return { x, y, w, h };
 }
-function getMainOptionsRect() {
+function getMainOptionsRect(): { x: number; y: number; w: number; h: number } {
   const le = getMainLevelEditorRect();
   const w = le.w, h = 32; // secondary action size
   const x = le.x;
@@ -4252,7 +4260,7 @@ function getMainOptionsRect() {
 }
 
 // Main Menu: Username input (above Start, below graphic)
-function getMainNameRect() {
+function getMainNameRect(): { x: number; y: number; w: number; h: number } {
   const p = getMainPanelRect();
   const w = 300, h = 28;
   const x = p.x + Math.floor((p.w - w) / 2);
@@ -4261,7 +4269,7 @@ function getMainNameRect() {
 }
 
 // Main Menu: Changelog button (bottom-right inside panel)
-function getMainChangelogRect() {
+function getMainChangelogRect(): { x: number; y: number; w: number; h: number } {
   const p = getMainPanelRect();
   const w = 160, h = 32; // secondary action size
   const x = p.x + p.w - p.pad - w;
@@ -4270,19 +4278,19 @@ function getMainChangelogRect() {
 }
 
 // Course Select layout
-function getCourseDevRect() {
+function getCourseDevRect(): { x: number; y: number; w: number; h: number } {
   const w = 220, h = 48;
   const x = WIDTH / 2 - w / 2;
   const y = HEIGHT / 2 - 60;
   return { x, y, w, h };
 }
-function getCourseUserLevelsRect() {
+function getCourseUserLevelsRect(): { x: number; y: number; w: number; h: number } {
   const w = 220, h = 48;
   const x = WIDTH / 2 - w / 2;
   const y = HEIGHT / 2 + 10;
   return { x, y, w, h };
 }
-function getCourseBackRect() {
+function getCourseBackRect(): { x: number; y: number; w: number; h: number } {
   const w = 120, h = 28;
   const x = WIDTH / 2 - w / 2;
   const y = HEIGHT - 90;
@@ -4290,38 +4298,38 @@ function getCourseBackRect() {
 }
 
 // Options: simple audio control button rects
-function getOptionsVolMinusRect() {
+function getOptionsVolMinusRect(): { x: number; y: number; w: number; h: number } {
   const w = 36, h = 28;
   const x = WIDTH / 2 - 180;
   const y = 360;
   return { x, y, w, h };
 }
-function getOptionsVolPlusRect() {
+function getOptionsVolPlusRect(): { x: number; y: number; w: number; h: number } {
   const w = 36, h = 28;
   const x = WIDTH / 2 - 180 + 44;
   const y = 360;
   return { x, y, w, h };
 }
-function getOptionsMuteRect() {
+function getOptionsMuteRect(): { x: number; y: number; w: number; h: number } {
   const w = 90, h = 28;
   const x = WIDTH / 2 - 180 + 100;
   const y = 360;
   return { x, y, w, h };
 }
-function getOptionsVolSliderRect() {
+function getOptionsVolSliderRect(): { x: number; y: number; w: number; h: number } {
   const w = 180, h = 8;
   const x = WIDTH / 2 - 180 + 200;
   const y = 344;
   return { x, y, w, h };
 }
-function getOptionsSlopeToggleRect() {
+function getOptionsSlopeToggleRect(): { x: number; y: number; w: number; h: number } {
   const w = 80, h = 28;
   const x = WIDTH / 2 - 180 + 200;
   const y = 404; // positioned below volume label
   return { x, y, w, h };
 }
 
-function worldFromEvent(e: MouseEvent) {
+function worldFromEvent(e: MouseEvent): { x: number; y: number } {
   const rect = canvas.getBoundingClientRect();
   // Use rect size to derive scale; robust to any CSS transform/zoom
   const scaleX = rect.width / WIDTH;
@@ -4412,19 +4420,19 @@ canvas.addEventListener('mousedown', (e) => {
             fairwayRect: () => ({
               x: COURSE_MARGIN,
               y: COURSE_MARGIN,
-              w: Math.max(0, Math.min(levelCanvas.width, WIDTH) - COURSE_MARGIN * 2),
-              h: Math.max(0, Math.min(levelCanvas.height, HEIGHT) - COURSE_MARGIN * 2),
-            }),
-            getGridSize: () => 20,
-            setGridSize: () => {},
-            getShowGrid: () => true,
-            setShowGrid: () => {},
-            showToast: (msg: string) => showUiToast(msg),
-            showConfirm: (msg: string, title?: string) => showUiConfirm(msg, title),
-            showPrompt: (msg: string, def?: string, title?: string) => showUiPrompt(msg, def, title),
+         w: Math.max(0, Math.min(levelCanvas.width, WIDTH) - COURSE_MARGIN * 2),
+        h: Math.max(0, Math.min(levelCanvas.height, HEIGHT) - COURSE_MARGIN * 2),
+      }),
+      getGridSize: () => 20,
+      setGridSize: () => { /* Grid size changes not applicable in game (only editor) */ },
+      getShowGrid: () => true,
+      setShowGrid: () => { /* Grid visibility changes not applicable in game (only editor) */ },
+      showToast: (msg: string) => showUiToast(msg),
+      showConfirm: (msg: string, title?: string) => showUiConfirm(msg, title),
+      showPrompt: (msg: string, def?: string, title?: string) => showUiPrompt(msg, def, title),
       showMetadataForm: (init: any, title?: string) => showUiMetadataForm(init, title),
-            showList: (title: string, items: Array<{label: string; value: any}>, startIndex?: number) => showUiList(title, items, startIndex),
-            showDnDList: async (title: string, items: Array<{label: string; value: any}>) => {
+      showList: (title: string, items: Array<{label: string; value: any}>, startIndex?: number) => showUiList(title, items, startIndex),
+      showDnDList: async (title: string, items: Array<{label: string; value: any}>) => {
               const res = await showUiDnDList(title, items as any);
               return res ? res.map(it => ({ label: it.label, value: (it as any).value })) : null;
             },
@@ -4647,9 +4655,9 @@ canvas.addEventListener('mousedown', (e) => {
         h: Math.max(0, Math.min(levelCanvas.height, HEIGHT) - COURSE_MARGIN * 2),
       }),
       getGridSize: () => 20,
-      setGridSize: () => {},
+      setGridSize: () => { /* Grid size changes not applicable in game context (only in editor) */ },
       getShowGrid: () => true,
-      setShowGrid: () => {},
+      setShowGrid: () => { /* Grid visibility changes not applicable in game context (only in editor) */ },
       showToast: (msg: string) => showUiToast(msg),
       showConfirm: (msg: string, title?: string) => showUiConfirm(msg, title),
       showPrompt: (msg: string, def?: string, title?: string) => showUiPrompt(msg, def, title),
@@ -5158,9 +5166,9 @@ canvas.addEventListener('mousemove', (e) => {
         h: Math.max(0, Math.min(levelCanvas.height, HEIGHT) - COURSE_MARGIN * 2),
       }),
       getGridSize: () => 20,
-      setGridSize: () => {},
+      setGridSize: () => { /* Grid size changes not applicable in game context (only in editor) */ },
       getShowGrid: () => true,
-      setShowGrid: () => {},
+      setShowGrid: () => { /* Grid visibility changes not applicable in game context (only in editor) */ },
       showToast: (msg: string) => showUiToast(msg),
       showConfirm: (msg: string, title?: string) => showUiConfirm(msg, title),
       showPrompt: (msg: string, def?: string, title?: string) => showUiPrompt(msg, def, title),
@@ -5425,9 +5433,9 @@ canvas.addEventListener('mouseup', (e) => {
         h: Math.max(0, Math.min(levelCanvas.height, HEIGHT) - COURSE_MARGIN * 2),
       }),
       getGridSize: () => 20,
-      setGridSize: () => {},
+      setGridSize: () => { /* Grid size changes not applicable in game context (only in editor) */ },
       getShowGrid: () => true,
-      setShowGrid: () => {},
+      setShowGrid: () => { /* Grid visibility changes not applicable in game context (only in editor) */ },
       showToast: (msg: string) => showUiToast(msg),
       showConfirm: (msg: string, title?: string) => showUiConfirm(msg, title),
       showPrompt: (msg: string, def?: string, title?: string) => showUiPrompt(msg, def, title),
@@ -5597,7 +5605,7 @@ function handleDevPreviewToggle(e: KeyboardEvent) {
   const key = e.key;
   if (key === 'b' || key === 'B') {
     debugPathPreview = !debugPathPreview;
-    try { console.log(`[DEV] Bank-shot preview: ${debugPathPreview ? 'ON' : 'OFF'}`); } catch {}
+    if (isDevBuild()) { console.log(`[DEV] Bank-shot preview: ${debugPathPreview ? 'ON' : 'OFF'}`); }
   }
 }
 // handleDevPreviewToggle is called via handleGlobalKeyDown (registered once at bottom of file)
@@ -5637,13 +5645,13 @@ function handleLevelEditorKeys(e: KeyboardEvent) {
       x: COURSE_MARGIN,
       y: COURSE_MARGIN,
       w: Math.max(0, Math.min(levelCanvas.width, WIDTH) - COURSE_MARGIN * 2),
-      h: Math.max(0, Math.min(levelCanvas.height, HEIGHT) - COURSE_MARGIN * 2),
-    }),
-    getGridSize: () => 20,
-    setGridSize: () => {},
-    getShowGrid: () => true,
-    setShowGrid: () => {},
-    showToast: (msg: string) => showUiToast(msg),
+        h: Math.max(0, Math.min(levelCanvas.height, HEIGHT) - COURSE_MARGIN * 2),
+      }),
+      getGridSize: () => 20,
+      setGridSize: () => { /* Grid size changes not applicable in game (only editor) */ },
+      getShowGrid: () => true,
+      setShowGrid: () => { /* Grid visibility changes not applicable in game (only editor) */ },
+      showToast: (msg: string) => showUiToast(msg),
     showConfirm: (msg: string, title?: string) => showUiConfirm(msg, title),
     showPrompt: (msg: string, def?: string, title?: string) => showUiPrompt(msg, def, title),
     showMetadataForm: (init: any, title?: string) => showUiMetadataForm(init, title),
@@ -5896,7 +5904,7 @@ function circleSegmentResolve(
   y1: number,
   x2: number,
   y2: number
-) {
+): { nx: number; ny: number; depth: number } | null {
   const vx = x2 - x1;
   const vy = y2 - y1;
   const wx = bx - x1;
@@ -6080,7 +6088,7 @@ function update(dt: number) {
     // Debug logging for jam detection
     if (isDevBuild() && hasSlopeAccel && collidedThisFrame && speed > 10) {
       const dotProduct = slopeAx * lastCollisionNx + slopeAy * lastCollisionNy;
-      console.log(`Hill collision: speed=${speed.toFixed(1)}, slopeMag=${slopeMag.toFixed(1)}, dot=${dotProduct.toFixed(2)}, jamFrames=${hillJamFrames}`);
+      if (isDevBuild()) { console.log(`Hill collision: speed=${speed.toFixed(1)}, slopeMag=${slopeMag.toFixed(1)}, dot=${dotProduct.toFixed(2)}, jamFrames=${hillJamFrames}`); }
     }
     
     // Position-based jam detection: colliding on a slope without making positional progress
@@ -6234,7 +6242,7 @@ function update(dt: number) {
   }
 }
 
-function drawAim() {
+function drawAim(): void {
   const dx = aimCurrent.x - aimStart.x;
   const dy = aimCurrent.y - aimStart.y;
   const len = Math.hypot(dx, dy);
@@ -6283,7 +6291,7 @@ function drawSlopeIndicator(ctx: CanvasRenderingContext2D, cx: number, cy: numbe
 }
 
 // Dev-only reflective path preview while aiming (no friction/hills/water)
-function drawDebugPreview() {
+function drawDebugPreview(): void {
   if (!isDevBuild() || !debugPathPreview) return;
   if (paused || gameState !== 'play') return;
   if (!isAiming || ball.moving) return;
@@ -6427,7 +6435,7 @@ function drawDebugPreview() {
     // Debug logging for jam detection
     if (isDevBuild() && hasSlopeAccel && collidedThisFrame && speed > 10) {
       const dotProduct = slopeAx * lastCollisionNx + slopeAy * lastCollisionNy;
-      console.log(`Hill collision: speed=${speed.toFixed(1)}, slopeMag=${slopeMag.toFixed(1)}, dot=${dotProduct.toFixed(2)}, jamFrames=${hillJamFrames}`);
+      if (isDevBuild()) { console.log(`Hill collision: speed=${speed.toFixed(1)}, slopeMag=${slopeMag.toFixed(1)}, dot=${dotProduct.toFixed(2)}, jamFrames=${hillJamFrames}`); }
     }
     
     // Position-based jam detection: colliding on a slope without making positional progress
@@ -6520,8 +6528,7 @@ function drawDebugPreview() {
   // No water OOB or hole capture logic in debug preview; this is a visual guide only.
 }
 
-function draw() {
-  // clear
+function draw(): void {
   // background table felt
   ctx.fillStyle = COLORS.table;
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
@@ -6747,18 +6754,18 @@ function draw() {
         x: COURSE_MARGIN,
         y: COURSE_MARGIN,
         w: Math.max(0, Math.min(levelCanvas.width, WIDTH) - COURSE_MARGIN * 2),
-        h: Math.max(0, Math.min(levelCanvas.height, HEIGHT) - COURSE_MARGIN * 2),
-      }),
-      getGridSize: () => 20,
-      setGridSize: () => {},
-      getShowGrid: () => true,
-      setShowGrid: () => {},
-      showToast: (msg: string) => showUiToast(msg),
-      showConfirm: (msg: string, title?: string) => showUiConfirm(msg, title),
-      showPrompt: (msg: string, def?: string, title?: string) => showUiPrompt(msg, def, title),
-      showMetadataForm: (init: any, title?: string) => showUiMetadataForm(init, title),
-      showImportReview: (init: any) => showUiImportReview(init),
-      showAnnotateScreenshot: (file: File, opts: any) => showAnnotateScreenshot(file, opts),
+         h: Math.max(0, Math.min(levelCanvas.height, HEIGHT) - COURSE_MARGIN * 2),
+       }),
+       getGridSize: () => 20,
+       setGridSize: () => { /* Grid size changes not applicable in game (only editor) */ },
+       getShowGrid: () => true,
+       setShowGrid: () => { /* Grid visibility changes not applicable in game (only editor) */ },
+       showToast: (msg: string) => showUiToast(msg),
+       showConfirm: (msg: string, title?: string) => showUiConfirm(msg, title),
+       showPrompt: (msg: string, def?: string, title?: string) => showUiPrompt(msg, def, title),
+       showMetadataForm: (init: any, title?: string) => showUiMetadataForm(init, title),
+       showImportReview: (init: any) => showUiImportReview(init),
+       showAnnotateScreenshot: (file: File, opts: any) => showAnnotateScreenshot(file, opts),
       showList: (title: string, items: Array<{label: string; value: any}>, startIndex?: number) => showUiList(title, items, startIndex),
       getGlobalState: () => ({
         WIDTH,
@@ -10444,44 +10451,24 @@ function handleUserLevelsWheel(e: WheelEvent) {
 }
 try { canvas.addEventListener('wheel', handleUserLevelsWheel as any, { capture: true, passive: false }); } catch {}
 
-// Test function to diagnose overlay rendering (dev only)
-function testOverlay() {
-  if (isDevBuild()) { console.log('testOverlay: Setting test overlay'); }
-  uiOverlay = {
-    kind: 'confirm',
-    title: 'Test Overlay',
-    message: 'This is a test overlay to diagnose rendering issues',
-    cancelable: true,
-    resolve: (result) => {
-      if (isDevBuild()) { console.log('Test overlay resolved with:', result); }
-      uiOverlay = { kind: 'none' };
-    }
+// Dev-only: open test overlay with Shift+T (gated by isDevBuild, called from handleGlobalKeyDown)
+let devTestOverlay: (() => void) | null = null;
+if (isDevBuild()) {
+  const testOverlay = () => {
+    if (isDevBuild()) { console.log('testOverlay: Setting test overlay'); }
+    uiOverlay = {
+      kind: 'confirm',
+      title: 'Test Overlay',
+      message: 'This is a test overlay to diagnose rendering issues',
+      cancelable: true,
+      resolve: (result) => {
+        if (isDevBuild()) { console.log('Test overlay resolved with:', result); }
+        uiOverlay = { kind: 'none' };
+      }
+    };
+    if (isDevBuild()) { console.log('testOverlay: Set uiOverlay to:', JSON.stringify(uiOverlay, (key, value) => key === 'resolve' ? '[Function]' : value)); }
   };
-  if (isDevBuild()) {
-    console.log('testOverlay: Set uiOverlay to:', JSON.stringify(uiOverlay, (key, value) => key === 'resolve' ? '[Function]' : value));
-  }
-}
-
-// Dev-only: Shift+T test overlay key handler (called via handleGlobalKeyDown)
-function handleTestOverlayKey(e: KeyboardEvent): void {
-  if (!import.meta.env.DEV) return;
-  // Press Shift+T to test overlay rendering (avoid conflicts while typing names)
-  const activeEl = (document && document.activeElement) as HTMLElement | null;
-  const isTyping = !!activeEl && (
-    activeEl.tagName === 'INPUT' ||
-    activeEl.tagName === 'TEXTAREA' ||
-    activeEl.isContentEditable === true
-  );
-  if (
-    e.code === 'KeyT' &&
-    e.shiftKey &&
-    !e.ctrlKey && !e.metaKey && !e.altKey &&
-    !isOverlayActive() &&
-    !isTyping
-  ) {
-    if (isDevBuild()) { console.log('Shift+T pressed, showing test overlay'); }
-    testOverlay();
-  }
+  devTestOverlay = testOverlay;
 }
 
 // Maximum physics step in seconds — dt is clamped to this value so that resuming
@@ -10976,9 +10963,38 @@ function handleGameStateKeyDown(e: KeyboardEvent): void {
 // calls here (Issue fix: consolidate keydown listeners).
 function handleGlobalKeyDown(e: KeyboardEvent): void {
   handleOverlayKey(e);        // overlay must run first (was capture)
-  handleDevPreviewToggle(e);  // dev only
-  devLogAnyB(e);              // dev only
-  handleTestOverlayKey(e);    // dev only
+
+  // Dev-only: toggle bank-shot preview (previously spread across window/document/canvas)
+  handleDevPreviewToggle(e);
+
+  // Dev-only: log B key receipt
+  if (isDevBuild()) {
+    const k = (e.key || '').toLowerCase();
+    if (k === 'b') {
+      try { console.log('[DEV] key event for B received:', e.type); } catch {}
+    }
+  }
+
+  // Dev-only: Shift+T shows test overlay
+  if (isDevBuild() && devTestOverlay !== null) {
+    const activeEl = (document && document.activeElement) as HTMLElement | null;
+    const isTyping = !!activeEl && (
+      activeEl.tagName === 'INPUT' ||
+      activeEl.tagName === 'TEXTAREA' ||
+      activeEl.isContentEditable === true
+    );
+    if (
+      e.code === 'KeyT' &&
+      e.shiftKey &&
+      !e.ctrlKey && !e.metaKey && !e.altKey &&
+      !isOverlayActive() &&
+      !isTyping
+    ) {
+      if (isDevBuild()) { console.log('Shift+T pressed, showing test overlay'); }
+      devTestOverlay();
+    }
+  }
+
   handleLevelEditorKeys(e);
   handleNameEditKey(e);
   handleAdminUsersShortcut(e);

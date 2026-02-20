@@ -320,8 +320,8 @@ export const adminCleanup = new AdminCleanup();
 
 export function exposeAdminCleanupIfAuthorized(role: string): void {
   adminCleanup.setRole(role);
-  if (typeof window !== 'undefined' && role === 'admin') {
-    (window as unknown as { adminCleanup: AdminCleanup }).adminCleanup = adminCleanup;
+  if (role === 'admin') {
+    (globalThis as unknown as { adminCleanup: AdminCleanup }).adminCleanup = adminCleanup;
   }
 }
 

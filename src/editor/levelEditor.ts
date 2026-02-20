@@ -6217,6 +6217,7 @@ class LevelEditorImpl implements LevelEditor {
     this.syncEditorDataFromGlobals(env);
   }
 
+  // TODO: Angled Corridor stamp — unimplemented. See TODO.md:199
   // Placeholder for Angled Corridor stamp placement
   private async placeAngledCorridorStamp(): Promise<void> {
     if (!this.env) return; 
@@ -6572,8 +6573,9 @@ class LevelEditorImpl implements LevelEditor {
     }
 
     try {
-      // Fill missing or placeholder authorName with display name
-      // L5-21: Only compare authorId (user ID) to username (user ID), never authorName (display name)
+      // Fill missing or placeholder authorName with display name.
+      // NOTE: authorId (user ID) is the canonical identity key; authorName is display-only.
+      // Only backfill if authorName is absent or still shows 'Unknown' from old records.
       if (!level.meta.authorName || level.meta.authorName === 'Unknown') {
         level.meta.authorName = displayName;
       }
@@ -7449,6 +7451,10 @@ class LevelEditorImpl implements LevelEditor {
         this.previewDashedNextSegment = !this.previewDashedNextSegment;
         env.showToast?.(`Dashed Next Segment ${this.previewDashedNextSegment ? 'ON' : 'OFF'}`);
         break;
+      default: {
+        const _exhaustive: never = action;
+        throw new Error(`Unhandled case: ${String(_exhaustive)}`);
+      }
     }
     this.contextMenuVisible = false;
     this.contextMenuHotspots = [];

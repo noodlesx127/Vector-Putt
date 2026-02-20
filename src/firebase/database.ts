@@ -1,6 +1,6 @@
 // Firebase Realtime Database service layer
 import { database } from './config.js';
-import { ref, set, get, push, remove, update, onValue, off, DataSnapshot } from 'firebase/database';
+import { ref, set, get, push, remove, update, onValue, off } from 'firebase/database';
 
 // LevelData type used by DatabaseCleanup for data validation
 export interface LevelData {

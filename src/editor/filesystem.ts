@@ -14,6 +14,70 @@ export interface FileSystemOptions {
   useUserDirectory?: boolean;
 }
 
+// -----------------------------------------------------------------------
+// IndexedDB helpers for persisting FileSystemDirectoryHandle
+// localStorage is not used because it cannot store non-serialisable objects.
+// -----------------------------------------------------------------------
+
+const IDB_NAME = 'vp-filesystem';
+const IDB_VERSION = 1;
+const IDB_STORE = 'handles';
+const IDB_KEY = 'userLevelsDirectory';
+
+function openHandleStore(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore(IDB_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function loadHandleFromIDB(): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    const db = await openHandleStore();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+      req.onsuccess = () => resolve((req.result as FileSystemDirectoryHandle) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.warn('loadHandleFromIDB: failed to read stored handle', msg);
+    return null;
+  }
+}
+
+async function saveHandleToIDB(handle: FileSystemDirectoryHandle): Promise<void> {
+  try {
+    const db = await openHandleStore();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const req = tx.objectStore(IDB_STORE).put(handle, IDB_KEY);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.warn('saveHandleToIDB: failed to persist handle', msg);
+  }
+}
+
+async function verifyHandlePermission(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  try {
+    const opts = { mode: 'readwrite' };
+    const state = await (handle as any).queryPermission(opts);
+    if (state === 'granted') return true;
+    const requested = await (handle as any).requestPermission(opts);
+    return requested === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 // Check if File System Access API is supported
 export function isFileSystemAccessSupported(): boolean {
   return 'showDirectoryPicker' in window && 'showSaveFilePicker' in window;
@@ -24,29 +88,32 @@ let userLevelsDirectoryHandle: FileSystemDirectoryHandle | null = null;
 
 export async function getUserLevelsDirectory(username: string): Promise<FileSystemDirectoryHandle | null> {
   if (!isFileSystemAccessSupported()) return null;
-  
+
   try {
     if (!userLevelsDirectoryHandle) {
-      // Try to get existing directory handle from storage
-      const stored = localStorage.getItem('vp.userLevelsDirectory');
+      // Try to restore handle from IndexedDB and verify it still has permission
+      const stored = await loadHandleFromIDB();
       if (stored) {
-        try {
-          userLevelsDirectoryHandle = await (navigator.storage as any).getDirectory?.();
-        } catch (e) {
-          console.warn('Failed to restore directory handle:', e);
+        const ok = await verifyHandlePermission(stored);
+        if (ok) {
+          userLevelsDirectoryHandle = stored;
+        } else {
+          console.warn('getUserLevelsDirectory: stored handle permission denied; will re-prompt');
         }
       }
-      
-      // If no handle, prompt user to select User_Levels directory
+
+      // If no valid handle, prompt user to select User_Levels directory
       if (!userLevelsDirectoryHandle) {
         userLevelsDirectoryHandle = await (window as any).showDirectoryPicker({
           mode: 'readwrite',
           startIn: 'documents'
         });
-        localStorage.setItem('vp.userLevelsDirectory', 'selected');
+        if (userLevelsDirectoryHandle) {
+          await saveHandleToIDB(userLevelsDirectoryHandle);
+        }
       }
     }
-    
+
     // Get or create username subdirectory
     if (userLevelsDirectoryHandle) {
       const userDir = await userLevelsDirectoryHandle.getDirectoryHandle(username, { create: true });
@@ -59,23 +126,28 @@ export async function getUserLevelsDirectory(username: string): Promise<FileSyst
   }
 }
 
-// Save level to filesystem
+/**
+ * Save level data to the local filesystem using the File System Access API.
+ * Falls back to a browser download if the API is not supported.
+ * Returns `true` on success, `false` on failure (the error is logged but not re-thrown).
+ * Callers should check the return value and surface a failure to the user when `false`.
+ */
 export async function saveLevelToFilesystem(
-  levelData: any, 
-  filename: string, 
+  levelData: any,
+  filename: string,
   options: FileSystemOptions = {}
 ): Promise<boolean> {
   if (!isFileSystemAccessSupported()) {
     return saveLevelAsDownload(levelData, filename);
   }
-  
+
   try {
     let directoryHandle: FileSystemDirectoryHandle | null = null;
-    
+
     if (options.useUserDirectory && options.username) {
       directoryHandle = await getUserLevelsDirectory(options.username);
     }
-    
+
     if (!directoryHandle) {
       // Use File System Access API to save directly
       const fileHandle = await (window as any).showSaveFilePicker({
@@ -85,7 +157,7 @@ export async function saveLevelToFilesystem(
           accept: { 'application/json': ['.json'] }
         }]
       });
-      
+
       const writable = await fileHandle.createWritable();
       await writable.write(JSON.stringify(levelData, null, 2));
       await writable.close();
@@ -99,13 +171,20 @@ export async function saveLevelToFilesystem(
       await writable.close();
       return true;
     }
-  } catch (error) {
-    console.error('Failed to save to filesystem:', error);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error('saveLevelToFilesystem: failed to save to filesystem:', msg);
     return false;
   }
 }
 
-// Fallback: save as download
+/**
+ * Save level data as a browser download (anchor-click fallback).
+ * Returns `true` on success, `false` if the download trigger threw.
+ * Callers should check the return value and surface a failure to the user when `false`.
+ *
+ * @throws Never — errors are caught internally and reflected in the return value.
+ */
 export function saveLevelAsDownload(levelData: any, filename: string): boolean {
   try {
     const blob = new Blob([JSON.stringify(levelData, null, 2)], { type: 'application/json' });
@@ -118,8 +197,9 @@ export function saveLevelAsDownload(levelData: any, filename: string): boolean {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     return true;
-  } catch (error) {
-    console.error('Failed to download level:', error);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error('saveLevelAsDownload: failed to download level:', msg);
     return false;
   }
 }

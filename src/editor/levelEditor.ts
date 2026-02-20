@@ -793,8 +793,9 @@ class LevelEditorImpl implements LevelEditor {
       this.resetOverlayTransform(env);
       this.fitOverlayToFairway(env);
       try { env.showToast('Overlay image loaded'); } catch {}
-    } catch (e) {
-      console.error('openOverlayImage failed', e);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error('openOverlayImage failed', msg);
       try { this.env?.showToast('Failed to load overlay'); } catch {}
     }
   }
@@ -847,7 +848,7 @@ class LevelEditorImpl implements LevelEditor {
     const cx = t.x;
     const cy = t.y;
     ctx.translate(cx, cy);
-    ctx.rotate(t.rotation || 0);
+    ctx.rotate(t.rotation ?? 0);
     const sx = (t.flipH ? -1 : 1) * (t.scaleX || 1);
     const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
     ctx.scale(sx, sy);
@@ -865,8 +866,8 @@ class LevelEditorImpl implements LevelEditor {
     const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
     const dx = px - t.x;
     const dy = py - t.y;
-    const c = Math.cos(t.rotation || 0);
-    const s = Math.sin(t.rotation || 0);
+    const c = Math.cos(t.rotation ?? 0);
+    const s = Math.sin(t.rotation ?? 0);
     // Inverse rotate
     const xr = dx * c + dy * s;
     const yr = -dx * s + dy * c;
@@ -884,8 +885,8 @@ class LevelEditorImpl implements LevelEditor {
     const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
     const dx = px - t.x;
     const dy = py - t.y;
-    const c = Math.cos(t.rotation || 0);
-    const s = Math.sin(t.rotation || 0);
+    const c = Math.cos(t.rotation ?? 0);
+    const s = Math.sin(t.rotation ?? 0);
     const xr = dx * c + dy * s;
     const yr = -dx * s + dy * c;
     return { x: xr / sx, y: yr / sy };
@@ -901,8 +902,8 @@ class LevelEditorImpl implements LevelEditor {
     const t = this.overlayTransform;
     const iw = this.overlayNatural.width || this.overlayCanvas.width;
     const ih = this.overlayNatural.height || this.overlayCanvas.height;
-    const c = Math.cos(t.rotation || 0);
-    const s = Math.sin(t.rotation || 0);
+    const c = Math.cos(t.rotation ?? 0);
+    const s = Math.sin(t.rotation ?? 0);
     const sx = (t.flipH ? -1 : 1) * (t.scaleX || 1);
     const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
     const worldPt = (lx: number, ly: number) => {
@@ -1350,8 +1351,16 @@ class LevelEditorImpl implements LevelEditor {
       return { id: le.name, title: le.title };
     };
 
-    // Show Course Creator UI
-    const courses = await firebaseCourseStore.getCourses();
+    // E2-04: Guard initial Firebase fetch with try/catch
+    let courses: any[];
+    try {
+      courses = await firebaseCourseStore.getCourses();
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error('openCourseCreator: getCourses failed', msg);
+      env.showToast('Failed to load courses');
+      return;
+    }
     const coursesWithTitles = await Promise.all(
       courses.map(async (c) => {
         const levelTitles = await Promise.all(c.levelIds.map((id: string) => labelForLevelId(id)));
@@ -1367,7 +1376,15 @@ class LevelEditorImpl implements LevelEditor {
     if (chosen.action === 'newCourse') {
       const title = await env.showPrompt('New course title:', 'New Course', 'Create Course');
       if (title === null) return;
-      const id = await firebaseCourseStore.createCourse(title, [], true);
+      let id: string;
+      try {
+        id = await firebaseCourseStore.createCourse(title, [], true);
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.error('openCourseCreator: createCourse failed', msg);
+        env.showToast('Failed to create course');
+        return;
+      }
       env.showToast(`Created course "${title}"`);
       courseData = { id, title, levelIds: [], levelTitles: [] };
     } else if (chosen.action === 'editCourse' && chosen.courseData) {
@@ -1375,8 +1392,14 @@ class LevelEditorImpl implements LevelEditor {
     } else if (chosen.action === 'deleteCourse' && chosen.courseData) {
       const ok = await env.showConfirm(`Permanently delete course "${chosen.courseData.title}"?`, 'Delete Course');
       if (ok) {
-        await firebaseCourseStore.deleteCourse(chosen.courseData.id);
-        env.showToast('Course deleted');
+        try {
+          await firebaseCourseStore.deleteCourse(chosen.courseData.id);
+          env.showToast('Course deleted');
+        } catch (e: unknown) {
+          const msg = e instanceof Error ? e.message : String(e);
+          console.error('openCourseCreator: deleteCourse failed', msg);
+          env.showToast('Failed to delete course');
+        }
       }
       return;
     } else {
@@ -1405,8 +1428,9 @@ class LevelEditorImpl implements LevelEditor {
           } as any);
           console.log('CourseEditor: Save complete for course', updated.id);
           env.showToast('Course saved');
-        } catch (e) {
-          console.error('CourseEditor: Save failed', e);
+        } catch (e: unknown) {
+          const msg = e instanceof Error ? e.message : String(e);
+          console.error('CourseEditor: Save failed', msg);
           env.showToast('Failed to save course');
         }
         break;
@@ -1437,8 +1461,14 @@ class LevelEditorImpl implements LevelEditor {
       if (action === 'deleteCourse') {
         const ok = await env.showConfirm(`Permanently delete course "${courseData.title}"?`, 'Delete Course');
         if (ok) {
-          await firebaseCourseStore.deleteCourse(courseData.id);
-          env.showToast('Course deleted');
+          try {
+            await firebaseCourseStore.deleteCourse(courseData.id);
+            env.showToast('Course deleted');
+          } catch (e: unknown) {
+            const msg = e instanceof Error ? e.message : String(e);
+            console.error('openCourseCreator: deleteCourse failed', msg);
+            env.showToast('Failed to delete course');
+          }
           break;
         }
         continue;
@@ -1583,7 +1613,8 @@ class LevelEditorImpl implements LevelEditor {
           const snapped = this.snapPostPosition(newObj.x, newObj.y, r, this.env!);
           newObj.x = snapped.x; newObj.y = snapped.y;
         } else if (
-          clipObj.type === 'wall' || clipObj.type === 'water' || clipObj.type === 'sand' ||
+          clipObj.type === 'wall' || clipObj.type === 'oneWayWall' ||
+          clipObj.type === 'water' || clipObj.type === 'sand' ||
           clipObj.type === 'bridge' || clipObj.type === 'hill' || clipObj.type === 'decoration'
         ) {
           newObj.x = snap(clampX(newObj.x));
@@ -1963,8 +1994,8 @@ class LevelEditorImpl implements LevelEditor {
       return;
     }
 
-    this.pushUndoSnapshot(`Place ${this.polygonInProgress.tool}`);
     const poly = { points: [...this.polygonInProgress.points] };
+    const toolName = this.polygonInProgress.tool;
     const gs = env.getGlobalState();
 
     if (this.polygonInProgress.tool === 'wallsPoly') {
@@ -1980,6 +2011,8 @@ class LevelEditorImpl implements LevelEditor {
 
     env.setGlobalState(gs);
     this.polygonInProgress = null;
+    // Push undo snapshot AFTER state is committed so the snapshot captures the new polygon
+    this.pushUndoSnapshot(`Place ${toolName}`);
     // Clear transient guide visuals after commit
     this.liveGuides = [];
     this.liveGuideBubbles = [];
@@ -3989,7 +4022,7 @@ class LevelEditorImpl implements LevelEditor {
       if (this.overlayCalibrate.phase === 'pickA') {
         // Record anchor local and world to preserve during scaling
         const t = this.overlayTransform;
-        const c = Math.cos(t.rotation || 0), s = Math.sin(t.rotation || 0);
+        const c = Math.cos(t.rotation ?? 0), s = Math.sin(t.rotation ?? 0);
         const sx = (t.flipH ? -1 : 1) * (t.scaleX || 1);
         const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
         const ax = local.x, ay = local.y;
@@ -4013,7 +4046,7 @@ class LevelEditorImpl implements LevelEditor {
               const newSx = Math.max(0.001, t.scaleX * scaleMul);
               const newSy = Math.max(0.001, t.scaleY * scaleMul);
               // Re-anchor at point A
-              const c = Math.cos(t.rotation || 0), s = Math.sin(t.rotation || 0);
+              const c = Math.cos(t.rotation ?? 0), s = Math.sin(t.rotation ?? 0);
               const ax = a.x, ay = a.y;
               const wx = this.overlayCalibrate!.aWorld!.x, wy = this.overlayCalibrate!.aWorld!.y;
               const signX = (t.flipH ? -1 : 1);
@@ -4097,7 +4130,7 @@ class LevelEditorImpl implements LevelEditor {
           else if (chosen.kind === 'edgeBottom') { this.overlayResizeHandleBaseLocal = { x: iw / 2, y: ih }; }
           else if (chosen.kind === 'edgeLeft') { this.overlayResizeHandleBaseLocal = { x: 0, y: ih / 2 }; }
           // Record anchor world position to keep fixed during resize
-          const c = Math.cos(t.rotation || 0), s = Math.sin(t.rotation || 0);
+          const c = Math.cos(t.rotation ?? 0), s = Math.sin(t.rotation ?? 0);
           const sx = (t.flipH ? -1 : 1) * (t.scaleX || 1);
           const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
           const anchorLocal = this.overlayResizeAnchorLocal!;
@@ -4113,7 +4146,7 @@ class LevelEditorImpl implements LevelEditor {
       // Rotation via top-mid handle
       const t = this.overlayTransform;
       const iw = this.overlayNatural.width || this.overlayCanvas!.width;
-      const c = Math.cos(t.rotation || 0), s = Math.sin(t.rotation || 0);
+      const c = Math.cos(t.rotation ?? 0), s = Math.sin(t.rotation ?? 0);
       const sx = (t.flipH ? -1 : 1) * (t.scaleX || 1);
       const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
       const p0x = t.x, p0y = t.y;
@@ -4126,7 +4159,7 @@ class LevelEditorImpl implements LevelEditor {
         this.overlayIsRotating = true;
         const local = this.worldToOverlayLocal(p.x, p.y);
         this.overlayRotateStartAngleLocal = Math.atan2(local.y, local.x);
-        this.overlayRotateInitialRotation = this.overlayTransform.rotation || 0;
+        this.overlayRotateInitialRotation = this.overlayTransform.rotation ?? 0;
         return;
       }
     }
@@ -4483,12 +4516,16 @@ class LevelEditorImpl implements LevelEditor {
           const item = hs.item;
           if (item.kind === 'tool') {
             this.selectedTool = item.tool;
+            this.pendingTeeConfirm = false;
+            this.pendingCupConfirm = false;
             this.openEditorMenu = null;
             return;
           }
           if (item.kind === 'decoration') {
             this.selectedDecoration = item.decoration;
             this.selectedTool = 'decoration';
+            this.pendingTeeConfirm = false;
+            this.pendingCupConfirm = false;
             this.openEditorMenu = null;
             return;
           }
@@ -4540,7 +4577,7 @@ class LevelEditorImpl implements LevelEditor {
             } else if (item.action === 'distributeV') {
               this.distributeSelectedObjects('V', env);
             } else if (item.action === 'suggestCup') {
-              void this.suggestCup();
+              void this.suggestCup().catch((e: unknown) => { console.error('suggestCup failed', e); try { this.env?.showToast('Suggest Cup failed'); } catch {} });
             } else if (item.action === 'courseCreator') {
               // Admin gating (double enforcement)
               const isAdmin = (typeof env.getUserRole === 'function') ? (env.getUserRole() === 'admin') : false;
@@ -4550,25 +4587,25 @@ class LevelEditorImpl implements LevelEditor {
                 return;
               }
               // Open Course Creator overlay
-              void this.openCourseCreator();
+              void this.openCourseCreator().catch((e: unknown) => { console.error('openCourseCreator failed', e); try { this.env?.showToast('Course Creator failed'); } catch {} });
               this.openEditorMenu = null;
               return;
             } else if (item.action === 'new') {
-              void this.newLevel();
+              void this.newLevel().catch((e: unknown) => { console.error('newLevel failed', e); try { this.env?.showToast('New level failed'); } catch {} });
             } else if (item.action === 'save') {
-              void this.save();
+              void this.save().catch((e: unknown) => { console.error('save failed', e); try { this.env?.showToast('Save failed'); } catch {} });
             } else if (item.action === 'saveAs') {
-              void this.saveAs();
+              void this.saveAs().catch((e: unknown) => { console.error('saveAs failed', e); try { this.env?.showToast('Save As failed'); } catch {} });
             } else if (item.action === 'load') {
-              void this.openLoadPicker();
+              void this.openLoadPicker().catch((e: unknown) => { console.error('openLoadPicker failed', e); try { this.env?.showToast('Load failed'); } catch {} });
             } else if (item.action === 'import') {
-              void this.importLevel();
+              void this.importLevel().catch((e: unknown) => { console.error('importLevel failed', e); try { this.env?.showToast('Import failed'); } catch {} });
             } else if (item.action === 'importScreenshot') {
-              void this.importFromScreenshot();
+              void this.importFromScreenshot().catch((e: unknown) => { console.error('importFromScreenshot failed', e); try { this.env?.showToast('Screenshot import failed'); } catch {} });
             } else if (item.action === 'importAnnotate') {
-              void this.importFromScreenshotAnnotate();
+              void this.importFromScreenshotAnnotate().catch((e: unknown) => { console.error('importFromScreenshotAnnotate failed', e); try { this.env?.showToast('Annotate import failed'); } catch {} });
             } else if (item.action === 'overlayOpen') {
-              void this.openOverlayImage();
+              void this.openOverlayImage().catch((e: unknown) => { console.error('openOverlayImage failed', e); try { this.env?.showToast('Failed to load overlay'); } catch {} });
             } else if (item.action === 'overlayToggle') {
               this.overlayVisible = !this.overlayVisible;
               try { env.showToast(`Overlay ${this.overlayVisible ? 'ON' : 'OFF'}`); } catch {}
@@ -4617,15 +4654,15 @@ class LevelEditorImpl implements LevelEditor {
                 try { env.showToast('Calibrate: click first point on the overlay'); } catch {}
               }
             } else if (item.action === 'export') {
-              void this.exportLevel();
+              void this.exportLevel().catch((e: unknown) => { console.error('exportLevel failed', e); try { this.env?.showToast('Export failed'); } catch {} });
             } else if (item.action === 'metadata') {
-              void this.editMetadata();
+              void this.editMetadata().catch((e: unknown) => { console.error('editMetadata failed', e); try { this.env?.showToast('Metadata edit failed'); } catch {} });
             } else if (item.action === 'suggestPar') {
-              void this.suggestPar();
+              void this.suggestPar().catch((e: unknown) => { console.error('suggestPar failed', e); try { this.env?.showToast('Suggest Par failed'); } catch {} });
             } else if (item.action === 'test') {
-              void this.testLevel();
+              void this.testLevel().catch((e: unknown) => { console.error('testLevel failed', e); try { this.env?.showToast('Test level failed'); } catch {} });
             } else if (item.action === 'delete') {
-              void this.openDeletePicker();
+              void this.openDeletePicker().catch((e: unknown) => { console.error('openDeletePicker failed', e); try { this.env?.showToast('Delete failed'); } catch {} });
             } else if (item.action === 'showHelp') {
               (async () => {
                 try { await this.openHelpOverlay(env); } catch {}
@@ -4645,9 +4682,9 @@ class LevelEditorImpl implements LevelEditor {
             } else if (item.action === 'convertToPolygon') {
               if (this.env) this.convertRectanglesToPolygons(this.env);
             } else if (item.action === 'chamfer') {
-              void this.chamferBevelSelected();
+              void this.chamferBevelSelected().catch((e: unknown) => { console.error('chamferBevelSelected failed', e); try { this.env?.showToast('Chamfer failed'); } catch {} });
             } else if (item.action === 'angledCorridor') {
-              void this.placeAngledCorridorStamp();
+              void this.placeAngledCorridorStamp().catch((e: unknown) => { console.error('placeAngledCorridorStamp failed', e); try { this.env?.showToast('Angled corridor failed'); } catch {} });
             } else if (item.action === 'back') {
               (async () => {
                 const ok = await env.showConfirm('Exit Level Editor and return to Main Menu? Unsaved changes will be lost.', 'Exit Editor');
@@ -4859,7 +4896,7 @@ class LevelEditorImpl implements LevelEditor {
             this.isRotating = true;
             this.rotationCenter = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 };
             this.rotationStartMouse = { x: px, y: py };
-            this.rotationStartAngle = Math.atan2(py - this.rotationCenter.y, px - this.rotationCenter.x) - (obj as any).object.rot || 0;
+            this.rotationStartAngle = Math.atan2(py - this.rotationCenter.y, px - this.rotationCenter.x) - ((obj as any).object.rot ?? 0);
             return;
           }
         }
@@ -5085,7 +5122,7 @@ class LevelEditorImpl implements LevelEditor {
     // Overlay resize update (robust, anchor-fixed, non-twitchy)
     if (this.overlayIsResizing && this.overlayResizeAnchorLocal && this.overlayResizeHandleBaseLocal && this.overlayResizeAnchorWorld) {
       const t = this.overlayTransform;
-      const rot = t.rotation || 0;
+      const rot = t.rotation ?? 0;
       const c = Math.cos(rot), s = Math.sin(rot);
       const signX = (t.flipH ? -1 : 1);
       const signY = (t.flipV ? -1 : 1);
@@ -6250,7 +6287,7 @@ class LevelEditorImpl implements LevelEditor {
       const ih = this.overlayNatural.height || this.overlayCanvas.height;
       const tx = this.overlayTransform.x;
       const ty = this.overlayTransform.y;
-      const rot = this.overlayTransform.rotation || 0;
+      const rot = this.overlayTransform.rotation ?? 0;
       const sx = (this.overlayTransform.flipH ? -1 : 1) * (this.overlayTransform.scaleX || 1);
       const sy = (this.overlayTransform.flipV ? -1 : 1) * (this.overlayTransform.scaleY || 1);
       const c = Math.cos(rot), s = Math.sin(rot);
@@ -6533,7 +6570,8 @@ class LevelEditorImpl implements LevelEditor {
 
     try {
       // Fill missing or placeholder authorName with display name
-      if (!level.meta.authorName || level.meta.authorName === 'Unknown' || level.meta.authorName === username) {
+      // L5-21: Only compare authorId (user ID) to username (user ID), never authorName (display name)
+      if (!level.meta.authorName || level.meta.authorName === 'Unknown') {
         level.meta.authorName = displayName;
       }
 
@@ -6541,8 +6579,9 @@ class LevelEditorImpl implements LevelEditor {
       this.editorCurrentSavedId = id;
       const title = level.course?.title || level.meta?.title || 'Level';
       env.showToast(`Saved "${title}"`);
-    } catch (e) {
-      console.error(e);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error('save failed:', msg);
       env.showToast('Save failed');
     }
   }
@@ -6591,8 +6630,9 @@ class LevelEditorImpl implements LevelEditor {
       const id = await firebaseLevelStore.saveLevel(level, undefined, username);
       this.editorCurrentSavedId = id;
       env.showToast(`Saved "${title || 'Untitled'}"`);
-    } catch (e) {
-      console.error(e);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error('saveAs failed:', msg);
       env.showToast('Save failed');
     }
   }
@@ -6665,13 +6705,14 @@ class LevelEditorImpl implements LevelEditor {
 
     // Fallback: simple list flow with filters
     // Categorize levels for filtering
-    const myLevels = allEntries.filter(e => e.author === username || 
-      (e.data?.meta?.authorId === username) || (e.data?.meta?.authorName === username));
-    const otherUserLevels = allEntries.filter(e => 
-      e.author !== username && e.author !== 'Unknown' && e.author !== 'Dev' &&
-      e.data?.meta?.authorId !== username && e.data?.meta?.authorName !== username);
-    const devLevels = allEntries.filter(e => 
-      e.author === 'Dev' || e.author === 'Unknown' || 
+    // L5-23: Ownership check uses authorId (user ID) only — never compare authorName to a user ID
+    const myLevels = allEntries.filter(e =>
+      (e.data?.meta?.authorId === username) || (!e.data?.meta?.authorId && e.author === username));
+    const otherUserLevels = allEntries.filter(e =>
+      e.data?.meta?.authorId !== username && e.author !== username &&
+      e.author !== 'Unknown' && e.author !== 'Dev');
+    const devLevels = allEntries.filter(e =>
+      e.author === 'Dev' || e.author === 'Unknown' ||
       (!e.data?.meta?.authorId && !e.data?.meta?.authorName));
 
     // Create filter options
@@ -6733,8 +6774,9 @@ class LevelEditorImpl implements LevelEditor {
     if (typeof levelData === 'string') {
       try {
         levelData = JSON.parse(levelData);
-      } catch (e) {
-        console.warn('Level data JSON string parse failed, will refetch:', e);
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.warn('Level data JSON string parse failed, will refetch:', msg);
         levelData = null;
       }
     }
@@ -6766,7 +6808,17 @@ class LevelEditorImpl implements LevelEditor {
     const env = this.env;
     const username = env.getUserId();
 
-    const entries = await firebaseLevelStore.getUserLevels(username);
+    // E2-02: Await getUserLevels with explicit error handling
+    let entries: FirebaseLevelEntry[];
+    try {
+      entries = await firebaseLevelStore.getUserLevels(username);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error('openDeletePicker: getUserLevels failed', msg);
+      env.showToast('Failed to load levels');
+      return;
+    }
+
     if (!entries || entries.length === 0) {
       env.showToast('No user levels to delete');
       return;
@@ -6789,8 +6841,9 @@ class LevelEditorImpl implements LevelEditor {
       await firebaseLevelStore.deleteLevel(le.name, username);
       if (this.editorCurrentSavedId === le.name) this.editorCurrentSavedId = null;
       env.showToast(`Deleted "${le.title}"`);
-    } catch (e) {
-      console.error(e);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error('openDeletePicker: deleteLevel failed', msg);
       env.showToast('Delete failed');
     }
   }
@@ -6933,8 +6986,9 @@ class LevelEditorImpl implements LevelEditor {
       } else {
         env.showToast('Annotation overlay not available');
       }
-    } catch (e) {
-      console.error('importFromScreenshotAnnotate failed:', e);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error('importFromScreenshotAnnotate failed:', msg);
       env.showToast('Import failed');
     }
   }
@@ -6945,8 +6999,11 @@ class LevelEditorImpl implements LevelEditor {
     this.syncEditorDataFromGlobals(env);
 
     const level = applyLevelDataFixups({ ...this.editorLevelData });
-    const base = (level.course?.title || 'level')
-      .toString().trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_\-]/g, '') || 'level';
+    // L5-25: Normalize Unicode characters to ASCII equivalents before sanitizing,
+    // so titles like "Café" produce "Cafe.json" rather than "Caf.json"
+    const rawTitle = (level.course?.title || 'level').toString().trim();
+    const asciiTitle = rawTitle.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const base = asciiTitle.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_\-]/g, '') || 'level';
     const filename = `${base}.json`;
     const ok = saveLevelAsDownload(level, filename);
     env.showToast(ok ? `Exported ${filename}` : 'Export failed');
@@ -7013,7 +7070,7 @@ class LevelEditorImpl implements LevelEditor {
     if (!this.editorLevelData.meta.created) this.editorLevelData.meta.created = nowIso;
     this.editorLevelData.meta.modified = nowIso;
     (this.editorLevelData.meta as any).lastModified = Date.now();
-    this.editorLevelData.par = par;
+    // L5-26: Removed duplicate par assignment (was assigned twice at this point)
     env.showToast('Metadata updated');
     // Persist immediately so users see updates reflected in lists
     await this.save();
@@ -7141,7 +7198,11 @@ class LevelEditorImpl implements LevelEditor {
 
   // Interface implementation: minimal state exposure for main UI
   getSelectedTool(): EditorTool { return this.selectedTool; }
-  setSelectedTool(t: EditorTool): void { this.selectedTool = t; }
+  setSelectedTool(t: EditorTool): void {
+    this.selectedTool = t;
+    this.pendingTeeConfirm = false;
+    this.pendingCupConfirm = false;
+  }
   getUiHotspots(): EditorHotspot[] { return this.uiHotspots; }
   private computeContextMenuHit(px: number, py: number, env: EditorEnv): { kind: 'object' | 'vertex' | 'edge' | 'empty'; object?: SelectableObject | null; vertexIndex?: number; edgeIndex?: number; point?: { x: number; y: number } } {
     const gsHit = this.findObjectAtPoint(px, py, env);

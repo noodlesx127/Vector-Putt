@@ -4,6 +4,7 @@ import type { LeaderboardEntry, LeaderboardSettings, LeaderboardBoard } from './
 import { exposeAdminCleanupIfAuthorized } from './firebase/AdminCleanup';
 import { levelEditor } from './editor/levelEditor';
 import { computePolysFromThresholds, buildDefaultThresholds, importLevelFromAnnotations, AnnotationData, AnnotationOptions, findAnnotationAtPoint } from './editor/importScreenshot';
+import { LruCache } from './LruCache';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -2359,7 +2360,11 @@ let hillJamFrames = 0;
 // Additional anti-jam: count frames with near-zero displacement while colliding on a hill
 let hillJamPosFrames = 0;
 let jamLastX = 0, jamLastY = 0;
-const levelCache = new Map<string, Level>();
+
+// LRU cache for loaded levels — capped at MAX_LEVEL_CACHE entries to prevent unbounded memory
+// growth when a player browses many levels (G4-11).
+const MAX_LEVEL_CACHE = 20;
+const levelCache = new LruCache<string, Level>(MAX_LEVEL_CACHE);
 
 const ball = {
   x: WIDTH * 0.3,
@@ -10520,10 +10525,21 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// Maximum physics step in seconds. Clamp is intentionally tight (100 ms) so that resuming
+// from a background tab never causes ball tunnelling through walls (G4-07).
+// When the gap exceeds this threshold we still advance lastTime but skip the physics update
+// for that frame — the visual glitch of a frozen frame is far better than a tunnelled ball.
+const MAX_DT_S = 0.1;
+
 function loop(t: number) {
-  const dt = Math.min(1, (t - lastTime) / 1000); // clamp dt to avoid jumps
+  const rawDt = (t - lastTime) / 1000;
   lastTime = t;
-  update(dt);
+  // Skip physics on the first frame after a large pause (e.g., tab backgrounded) to prevent
+  // the ball from teleporting through geometry.
+  if (rawDt <= MAX_DT_S) {
+    update(rawDt);
+  }
+  // Always redraw so the canvas isn't stale after returning from background.
   draw();
   requestAnimationFrame(loop);
 }

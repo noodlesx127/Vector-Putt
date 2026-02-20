@@ -68,9 +68,10 @@ function dilateMask(mask: Uint8Array, width: number, height: number, iterations:
 function polygonArea(flat: number[]): number {
   if (!Array.isArray(flat) || flat.length < 6) return 0;
   let area = 0;
-  for (let i = 0; i + 3 < flat.length; i += 2) {
+  const n = flat.length;
+  for (let i = 0; i < n; i += 2) {
     const x1 = flat[i], y1 = flat[i + 1];
-    const x2 = flat[(i + 2) % flat.length], y2 = flat[(i + 3) % flat.length];
+    const x2 = flat[(i + 2) % n], y2 = flat[(i + 3) % n];
     area += x1 * y2 - x2 * y1;
   }
   return Math.abs(area) * 0.5;
@@ -179,32 +180,72 @@ function yieldToMain(): Promise<void> {
 
 // Public entry point with progressive processing (legacy auto-detection)
 export async function importLevelFromScreenshot(file: File, opts: ScreenshotImportOptions): Promise<LevelData | null> {
+  // Phase 1: File read & decode
+  let img: HTMLImageElement;
   try {
+    // L5-10: Validate file before attempting decode
+    if (file.size === 0) {
+      console.error('importLevelFromScreenshot [file-read]: file is empty (0 bytes)');
+      return null;
+    }
     console.log('Starting screenshot import...');
-    
-    const img = await readImageFile(file);
+    img = await readImageFile(file);
+    // L5-10: Ensure the image decoded successfully and has real dimensions
+    if (!img.naturalWidth || !img.naturalHeight) {
+      console.error('importLevelFromScreenshot [file-read]: image decoded but has zero dimensions', img.naturalWidth, img.naturalHeight);
+      return null;
+    }
     console.log(`Original image: ${img.width}x${img.height}`);
-    
-    const { canvas, ctx } = drawToOffscreen(img, opts.targetWidth, opts.targetHeight);
+  } catch (e: unknown) {
+    console.error('importLevelFromScreenshot [file-read]: failed to read or decode image file', e);
+    return null;
+  }
+
+  // Phase 2: Decode to offscreen canvas & extract pixel data
+  let canvas: HTMLCanvasElement;
+  let imgData: ImageData;
+  try {
+    const offscreen = drawToOffscreen(img, opts.targetWidth, opts.targetHeight);
+    canvas = offscreen.canvas;
     console.log(`Canvas size: ${canvas.width}x${canvas.height}`);
-
-    // Read pixels
-    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    imgData = offscreen.ctx.getImageData(0, 0, canvas.width, canvas.height);
     await yieldToMain(); // Yield after expensive getImageData
+  } catch (e: unknown) {
+    console.error('importLevelFromScreenshot [decode]: failed to create offscreen canvas or read pixels', e);
+    return null;
+  }
 
+  // Phase 3: Contour extraction (fairway detection, segmentation, tracing)
+  let wallsPoly: Array<{ points: number[] }>;
+  let sandPoly: Array<{ points: number[] }>;
+  let waterPoly: Array<{ points: number[] }>;
+  let fairway: { x: number; y: number; w: number; h: number };
+  let thresholds: ReturnType<typeof buildDefaultThresholds>;
+  let fairImg: ImageData;
+  let localFair: { x: number; y: number; w: number; h: number };
+  try {
     // 1) Rough green (fairway) segmentation to find playfield bounds
     console.log('Finding fairway bounds...');
     const fairBB = findGreenBoundingBox(imgData);
-    const fairway = expandOrFallback(fairBB, canvas.width, canvas.height, 20);
+    // L5-11: Distinguish "no green detected" (fallback) from a real detection
+    if (!fairBB) {
+      console.warn('importLevelFromScreenshot [contour]: no green/fairway region detected — using full-image fallback bounds');
+    }
+    fairway = expandOrFallback(fairBB, canvas.width, canvas.height, 20);
+    // L5-19: Validate expandOrFallback produced positive dimensions before continuing
+    if (fairway.w <= 0 || fairway.h <= 0) {
+      console.error('importLevelFromScreenshot [contour]: expandOrFallback returned non-positive dimensions', fairway);
+      return null;
+    }
     console.log(`Fairway: ${fairway.w}x${fairway.h} at (${fairway.x}, ${fairway.y})`);
     await yieldToMain();
 
     // 2) Segment colors (HSV) → binary masks within the fairway region
     console.log('Segmenting colors...');
-    const thresholds = buildDefaultThresholds();
+    thresholds = buildDefaultThresholds();
     // Process on a cropped fairway image for performance
-    const fairImg = cropImageData(imgData, fairway);
-    const localFair = { x: 0, y: 0, w: fairway.w, h: fairway.h };
+    fairImg = cropImageData(imgData, fairway);
+    localFair = { x: 0, y: 0, w: fairway.w, h: fairway.h };
     // For walls, expand region beyond fairway to retain full thickness bands near the edges
     const wallMargin = Math.max(8, Math.round(Math.min(fairway.w, fairway.h) * 0.04));
     const wallRect = expandRect(fairway, wallMargin, { W: canvas.width, H: canvas.height });
@@ -214,7 +255,7 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
 
     const masksFW = segmentByColor(fairImg, localFair, thresholds);
     await yieldToMain(); // Yield after fairway segmentation
-    
+
     const masksWalls = segmentByColor(wallImg, localWallRect, thresholds);
     await yieldToMain(); // Yield after wall segmentation
 
@@ -229,7 +270,6 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
     const toPolys = async (mask: Uint8Array, width: number, height: number, offsetX: number, offsetY: number) => {
       const contours = await traceContoursAsync(mask, width, height, minPixels);
       await yieldToMain();
-      
       return contours
         .map((poly: Array<{ x: number; y: number }>) => simplifyPolygon(poly, simplifyEps))
         .map((poly: Array<{ x: number; y: number }>) => offsetPolygon(poly, offsetX, offsetY))
@@ -241,10 +281,8 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
     const toWallPolys = async (mask: Uint8Array, width: number, height: number, offsetX: number, offsetY: number) => {
       const dilatedMask = dilateMask(mask, width, height, 1);
       await yieldToMain();
-      
       const contours = await traceContoursAsync(dilatedMask, width, height, minPixels);
       await yieldToMain();
-      
       return contours
         .map((poly: Array<{ x: number; y: number }>) => simplifyPolygon(poly, simplifyEpsWalls))
         .map((poly: Array<{ x: number; y: number }>) => offsetPolygon(poly, offsetX, offsetY))
@@ -254,34 +292,34 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
         .map((points: Array<{ x: number; y: number }>) => ({ points: flattenPoints(points) }));
     };
 
-    let wallsPoly = await toWallPolys(masksWalls.walls, wallImg.width, wallImg.height, wallRect.x, wallRect.y);
+    wallsPoly = await toWallPolys(masksWalls.walls, wallImg.width, wallImg.height, wallRect.x, wallRect.y);
     console.log(`Found ${wallsPoly.length} wall polygons`);
     await yieldToMain();
 
     // Drop the outer perimeter wall polygon that spans the entire fairway bbox (we don't support holes in polys)
     wallsPoly = wallsPoly.filter((p: { points: number[] }) => !isPerimeterPoly(p.points, fairway));
-    
+
     // Remove large filled areas that are likely misclassified fairway regions
     const fairwayArea = Math.max(1, fairway.w * fairway.h);
     const isLargeFill = (poly: { points: number[] }) => {
       const polyArea = polygonArea(poly.points);
       const areaFrac = polyArea / fairwayArea;
-      // If polygon covers more than 25% of fairway area, it's likely a misclassified fill
       return areaFrac > 0.25;
     };
     wallsPoly = wallsPoly.filter((p: { points: number[] }) => !isLargeFill(p));
-    
+
     // Remove misclassified giant fills: if interior samples are mostly green, it's not a wall
-    const greenDrop = (poly: { points: number[] }) => estimateGreenFractionInPolygon(imgData, poly.points, thresholds, Math.max(5, Math.round(Math.min(gridSize, 12))), 1800) >= 0.8;
+    const greenDrop = (poly: { points: number[] }) =>
+      estimateGreenFractionInPolygon(imgData, poly.points, thresholds, Math.max(5, Math.round(Math.min(gridSize, 12))), 1800) >= 0.8;
     wallsPoly = wallsPoly.filter((p: { points: number[] }) => !greenDrop(p));
     console.log(`After filtering: ${wallsPoly.length} wall polygons`);
     await yieldToMain();
 
-    let sandPoly = await toPolys(masksFW.sand, fairImg.width, fairImg.height, fairway.x, fairway.y);
+    sandPoly = await toPolys(masksFW.sand, fairImg.width, fairImg.height, fairway.x, fairway.y);
     console.log(`Found ${sandPoly.length} sand polygons`);
     await yieldToMain();
 
-    let waterPoly = await toPolys(masksFW.water, fairImg.width, fairImg.height, fairway.x, fairway.y);
+    waterPoly = await toPolys(masksFW.water, fairImg.width, fairImg.height, fairway.x, fairway.y);
     console.log(`Found ${waterPoly.length} water polygons`);
     await yieldToMain();
 
@@ -293,10 +331,15 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
     const waterFrac = totalPolyArea(waterPoly) / fairArea;
     if (sandFrac < 0.005) sandPoly = [];
     if (waterFrac < 0.005) waterPoly = [];
+  } catch (e: unknown) {
+    console.error('importLevelFromScreenshot [contour]: failed during segmentation or contour extraction', e);
+    return null;
+  }
 
+  // Phase 4: Feature classification (cup/tee detection & level assembly)
+  try {
     // 4) Cup detection (dark circular blob) inside fairway with simple fallback
     console.log('Detecting cup...');
-    // Run cup detection on cropped image to reduce memory/CPU, then offset back
     const cupLocal = detectCup(fairImg, localFair);
     const cupDetectedCandidate = cupLocal ? { x: cupLocal.x + fairway.x, y: cupLocal.y + fairway.y, r: cupLocal.r } : null;
     const cup = cupDetectedCandidate || {
@@ -350,8 +393,8 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
 
     console.log('Screenshot import completed successfully');
     return level;
-  } catch (e) {
-    console.error('importLevelFromScreenshot: failed', e);
+  } catch (e: unknown) {
+    console.error('importLevelFromScreenshot [classify]: failed during cup detection or level assembly', e);
     return null;
   }
 }
@@ -393,7 +436,8 @@ function drawToOffscreen(img: HTMLImageElement, targetW: number, targetH: number
   
   canvas.width = canvasW;
   canvas.height = canvasH;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('drawToOffscreen: 2D context unavailable');
 
   // Fit image preserving aspect into target canvas with letterboxing
   const scale = Math.min(canvas.width / img.width, canvas.height / img.height);
@@ -657,7 +701,8 @@ export async function traceContoursAsync(mask: Uint8Array, width: number, height
       let cx = x, cy = y;
       let prevDir = 0; // previous direction index
       const contour: Array<{ x: number; y: number }> = [];
-      let safety = width * height; // prevent infinite loops
+      // L5-18: Cap safety counter to prevent main-thread blocking on large images
+      let safety = Math.min(width * height, 10_000);
       while (safety-- > 0) {
         contour.push({ x: cx, y: cy });
         visited[idx(cx, cy)] = 1;
@@ -711,7 +756,8 @@ export function traceContours(mask: Uint8Array, width: number, height: number, m
       let cx = x, cy = y;
       let prevDir = 0; // previous direction index
       const contour: Array<{ x: number; y: number }> = [];
-      let safety = width * height; // prevent infinite loops
+      // L5-18: Cap safety counter to prevent main-thread blocking on large images
+      let safety = Math.min(width * height, 10_000);
       while (safety-- > 0) {
         contour.push({ x: cx, y: cy });
         visited[idx(cx, cy)] = 1;
@@ -1035,7 +1081,8 @@ export function importLevelFromAnnotations(annotations: AnnotationData, opts: An
     // Rasterize fairway polygon to a mask
     const canvas = document.createElement('canvas');
     canvas.width = canvasW; canvas.height = canvasH;
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('createRingPolysFromFairway: 2D context unavailable');
     ctx.clearRect(0, 0, canvasW, canvasH);
     ctx.beginPath();
     ctx.moveTo(fairwayPtsScaled[0].x, fairwayPtsScaled[0].y);
@@ -1173,7 +1220,8 @@ export function importLevelFromAnnotations(annotations: AnnotationData, opts: An
     // Rasterize walls and water
     const canvas = document.createElement('canvas');
     canvas.width = canvasW; canvas.height = canvasH;
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('deriveAnnotatedFairway: 2D context unavailable');
     const toPath = (ctx: CanvasRenderingContext2D, flat: number[]) => {
       if (!flat || flat.length < 6) return;
       ctx.beginPath();

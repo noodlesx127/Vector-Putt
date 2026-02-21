@@ -51,6 +51,9 @@ export class FirebaseUsersStore {
   private users: UserRecord[] = [];
   private initialized = false;
   private unsubscribe: (() => void) | null = null;
+  // Guards the real-time listener from clobbering local cache while a mutation
+  // is in-flight (see P3-H2 fix in onUsersChange and mutating methods below).
+  private _mutating = false;
 
   async init(): Promise<void> {
     if (this.initialized) return;
@@ -67,7 +70,15 @@ export class FirebaseUsersStore {
       
       // Set up real-time listener
       this.unsubscribe = FirebaseDatabase.onUsersChange(async (fbUsers) => {
-        this.users = fbUsers.map(fromFirebaseUser);
+        // P3-H2: If a mutation is currently in-flight (addUser, removeUser,
+        // toggleRole, setEnabled), skip replacing the local cache here.
+        // The mutating method has already updated local cache directly, and the
+        // next listener fire — after _mutating is reset — will reconcile with
+        // server state. This prevents a not-yet-committed server snapshot from
+        // resurrecting a just-deleted user (or reverting an optimistic write).
+        if (!this._mutating) {
+          this.users = fbUsers.map(fromFirebaseUser);
+        }
         await this.ensureAdminInvariant().catch(err => console.error('ensureAdminInvariant failed:', err));
       });
 
@@ -139,6 +150,7 @@ export class FirebaseUsersStore {
     const n = (name || '').trim();
     if (!n) throw new Error('Name cannot be empty');
 
+    this._mutating = true;
     try {
       const newUser = {
         name: n,
@@ -165,6 +177,8 @@ export class FirebaseUsersStore {
     } catch (error) {
       console.error('Failed to add user:', error);
       throw new Error('Failed to add user to database');
+    } finally {
+      this._mutating = false;
     }
   }
 
@@ -182,6 +196,7 @@ export class FirebaseUsersStore {
       }
     }
 
+    this._mutating = true;
     try {
       await FirebaseDatabase.deleteUser(id);
 
@@ -193,6 +208,8 @@ export class FirebaseUsersStore {
     } catch (error) {
       console.error('Failed to remove user:', error);
       throw new Error('Failed to remove user from database');
+    } finally {
+      this._mutating = false;
     }
   }
 
@@ -204,6 +221,7 @@ export class FirebaseUsersStore {
       throw new Error('Cannot disable the last enabled admin');
     }
 
+    this._mutating = true;
     try {
       await FirebaseDatabase.updateUser(id, { enabled: !!enabled });
       
@@ -213,6 +231,8 @@ export class FirebaseUsersStore {
     } catch (error) {
       console.error('Failed to update user enabled status:', error);
       throw new Error('Failed to update user in database');
+    } finally {
+      this._mutating = false;
     }
   }
 
@@ -223,18 +243,16 @@ export class FirebaseUsersStore {
     let newRole: UserRole;
     
     if (u.role === 'admin') {
-      // Demote
+      // Demote — the first check below covers both the self-demote and general last-admin cases.
       if (this.countEnabledAdmins() <= 1) {
         throw new Error('Cannot demote the last enabled admin');
-      }
-      if (currentActiveId && u.id === currentActiveId && this.countEnabledAdmins() <= 1) {
-        throw new Error('Cannot self-demote when you are the last enabled admin');
       }
       newRole = 'user';
     } else {
       newRole = 'admin';
     }
 
+    this._mutating = true;
     try {
       const updates: Partial<FirebaseUser> = { role: newRole };
       if (newRole === 'admin') {
@@ -253,6 +271,8 @@ export class FirebaseUsersStore {
     } catch (error) {
       console.error('Failed to toggle user role:', error);
       throw new Error('Failed to update user role in database');
+    } finally {
+      this._mutating = false;
     }
   }
 
@@ -314,12 +334,19 @@ export class FirebaseUsersStore {
 
       await Promise.all(importPromises);
 
-      // Remove old users (except keep at least one admin)
-      if (admins.length > 1) {
-        const deletePromises = currentUsers
-          .filter(u => !(u.role === 'admin' && u.enabled))
-          .map(u => FirebaseDatabase.deleteUser(u.id));
-        
+      // Remove all pre-existing users now that the new ones have been created.
+      //
+      // Non-atomicity note: this is a two-phase "create-all then delete-all" pattern,
+      // NOT a true atomic transaction (which would require Firebase batched writes —
+      // a larger refactor). If the page closes between the two phases, the database
+      // will temporarily contain both old and new users. A subsequent import run will
+      // clean up duplicates via the ensureAdminInvariant path on init().
+      //
+      // Guard: only attempt deletion when there were pre-existing users (admins.length > 0).
+      // The old guard (> 1) was wrong: with exactly one pre-existing admin the deletion
+      // was silently skipped, leaving permanent duplicates after import.
+      if (admins.length > 0) {
+        const deletePromises = currentUsers.map(u => FirebaseDatabase.deleteUser(u.id));
         await Promise.all(deletePromises);
       }
 

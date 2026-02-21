@@ -242,11 +242,17 @@ export class FirebaseLeaderboardStore {
       if (shouldReplaceEntry(existing, candidate, settings.allowTies)) {
         entryToStore = candidate;
       } else {
-        entryToStore = {
-          ...existing!,
-          attempts: existing!.attempts + 1,
-          lastUpdated: now
-        };
+        // existing is guaranteed non-null here because shouldReplaceEntry returns true when !existing;
+        // we reach this branch only when the entry already exists and the candidate is not an improvement.
+        if (existing === undefined) {
+          entryToStore = candidate;
+        } else {
+          entryToStore = {
+            ...existing,
+            attempts: existing.attempts + 1,
+            lastUpdated: now
+          };
+        }
       }
 
       return { ...entries, [userId]: entryToStore };

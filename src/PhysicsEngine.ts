@@ -514,6 +514,13 @@ export function update(dt: number): void {
         clearTimeout(d.getSummaryTimer()!);
         d.setSummaryTimer(null);
       }
+      // Auto-advance to summary after the last-hole banner (P4-M1)
+      d.setSummaryTimer(window.setTimeout(() => {
+        d.setSummaryTimer(null);
+        if (d.getGameState() === 'sunk') {
+          d.setGameState('summary');
+        }
+      }, 2500));
     }
     d.playSink();
   }

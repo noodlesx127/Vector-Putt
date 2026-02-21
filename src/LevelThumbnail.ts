@@ -45,6 +45,9 @@ export const levelThumbnailCache = new Map<string, string>();
 export const loadLevelThumbCache = new Map<string, string>();
 export const loadLevelImageCache = new Map<string, HTMLImageElement>();
 
+// In-flight guard — prevents unbounded concurrent async tasks for the same key (P4-M3)
+const courseThumbnailPending = new Set<string>();
+
 /** Wire up runtime dependencies. Must be called once before using
  *  getCourseThumbnail(). generateLevelThumbnail and getLevelThumbnail
  *  only need colors. */
@@ -62,6 +65,9 @@ export function getCourseThumbnail(
   const key = String(course.id || '');
   if (!key) return '';
   if (courseThumbnailCache.has(key)) return courseThumbnailCache.get(key)!;
+  // Already in-flight — avoid spawning a duplicate async task (P4-M3)
+  if (courseThumbnailPending.has(key)) return '';
+  courseThumbnailPending.add(key);
   // Kick off async generation (simple: first level's thumbnail)
   (async () => {
     try {
@@ -76,6 +82,8 @@ export function getCourseThumbnail(
       courseThumbnailCache.set(key, thumb);
     } catch (err) {
       console.warn('Failed to generate course thumbnail for', key, err);
+    } finally {
+      courseThumbnailPending.delete(key);
     }
   })();
   return '';

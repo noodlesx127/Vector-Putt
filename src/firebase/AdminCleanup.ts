@@ -99,7 +99,7 @@ export class AdminCleanup {
           }
           
           ${state.error ? 
-            `<div class="status-error">❌ Error: ${state.error}</div>` : ''
+            `<div class="status-error">❌ Error: ${this.escapeHtml(state.error)}</div>` : ''
           }
         </div>
 
@@ -157,7 +157,7 @@ export class AdminCleanup {
           <div class="report-warnings">
             <h5>⚠️ Warnings:</h5>
             <ul>
-              ${report.warnings.map(w => `<li>${w}</li>`).join('')}
+              ${report.warnings.map(w => `<li>${this.escapeHtml(w)}</li>`).join('')}
             </ul>
           </div>
         ` : ''}
@@ -166,12 +166,25 @@ export class AdminCleanup {
           <div class="report-errors">
             <h5>❌ Errors:</h5>
             <ul>
-              ${report.errors.map(e => `<li>${e}</li>`).join('')}
+              ${report.errors.map(e => `<li>${this.escapeHtml(e)}</li>`).join('')}
             </ul>
           </div>
         ` : ''}
       </div>
     `;
+  }
+
+  /**
+   * Escape a string for safe HTML interpolation (P3-L3: prevents XSS via Firebase error messages).
+   * Encodes the five characters that are meaningful in HTML contexts.
+   */
+  private escapeHtml(value: string): string {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   // CSS styles for the cleanup panel

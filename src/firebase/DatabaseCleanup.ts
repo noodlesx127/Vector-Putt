@@ -75,7 +75,13 @@ export class DatabaseCleanup {
       }
 
       // Step 4: Validate data integrity
-      await this.validateDataIntegrity();
+      const integrityFindings = await this.validateDataIntegrity();
+      if (integrityFindings.length > 0) {
+        console.warn(
+          '[DatabaseCleanup] Integrity issues found after cleanup pass — consider re-running cleanup to resolve remaining issues:',
+          integrityFindings
+        );
+      }
 
       this.printReport();
 
@@ -258,7 +264,7 @@ export class DatabaseCleanup {
               try {
                 data = validateLevelData(level.data);
               } catch {
-                data = { tee: { x: 100, y: 100 }, cup: { x: 500, y: 300 } };
+                data = { tee: { x: 100, y: 100 }, cup: { x: 500, y: 300, r: 15 } };
                 dataFixed = true;
               }
 
@@ -269,7 +275,13 @@ export class DatabaseCleanup {
               }
 
               if (!data.cup) {
-                data.cup = { x: 500, y: 300 };
+                data.cup = { x: 500, y: 300, r: 15 };
+                dataFixed = true;
+              }
+
+              // Ensure cup has a radius (P1-M4: required for win-condition collision check)
+              if (data.cup && typeof data.cup.r !== 'number') {
+                data.cup.r = 15;
                 dataFixed = true;
               }
 
@@ -319,9 +331,14 @@ export class DatabaseCleanup {
                 data.course = {
                   index: 1,
                   total: 1,
-                  title: level.title || 'Untitled Level',
-                  par: 3
+                  title: level.title || 'Untitled Level'
                 };
+                dataFixed = true;
+              }
+
+              // Ensure top-level par (P1-M3: par belongs on level root, not inside course)
+              if (!data.par || (data.par as number) <= 0) {
+                data.par = 3;
                 dataFixed = true;
               }
 
@@ -387,7 +404,8 @@ export class DatabaseCleanup {
     return record.isTest === true;
   }
 
-  private async validateDataIntegrity(): Promise<void> {
+  private async validateDataIntegrity(): Promise<string[]> {
+    const findings: string[] = [];
     try {
       const users = await FirebaseDatabase.getUsers();
       const levels = await FirebaseDatabase.getLevels();
@@ -395,27 +413,35 @@ export class DatabaseCleanup {
       // Check for admin users
       const adminUsers = users.filter(u => u.role === 'admin' && u.enabled);
       if (adminUsers.length === 0) {
-        this.report.warnings.push('No enabled admin users found');
+        const msg = 'No enabled admin users found';
+        this.report.warnings.push(msg);
+        findings.push(msg);
       }
 
       // Check for levels without valid authors
       const validUserIds = new Set(users.map(u => u.id));
       const orphanedLevels = levels.filter(l => l.authorId && !validUserIds.has(l.authorId));
       if (orphanedLevels.length > 0) {
-        this.report.warnings.push(`${orphanedLevels.length} levels have invalid author references`);
+        const msg = `${orphanedLevels.length} levels have invalid author references`;
+        this.report.warnings.push(msg);
+        findings.push(msg);
       }
 
       // Check for duplicate user names
       const userNames = users.map(u => u.name?.toLowerCase()).filter(Boolean);
       const duplicateNames = userNames.filter((name, index) => userNames.indexOf(name) !== index);
       if (duplicateNames.length > 0) {
-        this.report.warnings.push(`${duplicateNames.length} duplicate user names found`);
+        const msg = `${duplicateNames.length} duplicate user names found`;
+        this.report.warnings.push(msg);
+        findings.push(msg);
       }
 
     } catch (error) {
       this.report.errors.push(`Data integrity validation failed: ${error}`);
       console.error('❌ Data integrity validation failed:', error);
     }
+
+    return findings;
   }
 
   private printReport(): void {

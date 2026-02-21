@@ -487,6 +487,7 @@ export function rgbToHsv(r: number, g: number, b: number): { h: number; s: numbe
 export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const s = hex.replace('#', '');
   const n = parseInt(s.length === 3 ? s.split('').map(c => c + c).join('') : s, 16);
+  if (isNaN(n)) return { r: 0, g: 0, b: 0 }; // fallback to black for unparseable hex
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
@@ -1505,8 +1506,10 @@ export function findAnnotationAtPoint(
 export function pointInPolygon(x: number, y: number, points: Array<{ x: number; y: number }>): boolean {
   let inside = false;
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const dy = points[j].y - points[i].y;
+    if (Math.abs(dy) < 1e-10) continue; // horizontal edge — skip to avoid division by zero
     if (((points[i].y > y) !== (points[j].y > y)) &&
-        (x < (points[j].x - points[i].x) * (y - points[i].y) / (points[j].y - points[i].y) + points[i].x)) {
+        (x < (points[j].x - points[i].x) * (y - points[i].y) / dy + points[i].x)) {
       inside = !inside;
     }
   }

@@ -128,7 +128,12 @@ export async function recordScore(levelPath: string, score: number): Promise<voi
       try {
         const best = await getBestScore(levelPath);
         _deps.setBestScoreForCurrentLevel(best);
-      } catch {}
+  } catch (err: unknown) {
+    // Log the failure so it is visible during development/production debugging.
+    // Failing open (returning false = not disabled) is intentional UX: a transient
+    // Firebase or JSON-parse error should not permanently lock out legitimate users.
+    console.warn('[isNameDisabled] could not determine disabled status:', err);
+  }
     }
   } catch (error) {
     console.error('Failed to record score:', error);

@@ -5,7 +5,7 @@ import { ref, set, get, push, remove, update, onValue, off, runTransaction } fro
 // LevelData type used by DatabaseCleanup for data validation
 export interface LevelData {
   tee?: { x: number; y: number };
-  cup?: { x: number; y: number };
+  cup?: { x: number; y: number; r?: number };
   walls?: unknown[];
   wallsPoly?: unknown[];
   bridges?: unknown[];
@@ -254,6 +254,8 @@ export class FirebaseDatabase {
     let path: string;
     
     // Check if level exists in public levels first
+    // TODO(P3-M2): TOCTOU — public-path existence check is not atomic with the subsequent write.
+    // A full fix requires wrapping the public/user path decision in runTransaction.
     const publicSnapshot = await get(ref(database, `${PATHS.levels}/${levelId}`));
     if (publicSnapshot.exists()) {
       path = `${PATHS.levels}/${levelId}`;
@@ -289,12 +291,17 @@ export class FirebaseDatabase {
     // Otherwise, delete from user levels if userId provided
     if (userId) {
       const userPath = `${PATHS.userLevels}/${userId}/${levelId}`;
-      await remove(ref(database, userPath));
-      return;
+      const userRef = ref(database, userPath);
+      const userSnapshot = await get(userRef);
+      if (userSnapshot.exists()) {
+        await remove(userRef);
+        return;
+      }
     }
 
-    // Fallback: attempt public path removal even if not found (no-op if absent)
-    await remove(publicRef);
+    // P3-L4: Level was not found in either path — throw a descriptive error instead
+    // of silently resolving. Callers that handle this case should catch the error.
+    throw new Error(`deleteLevel: level '${levelId}' not found in public or user paths`);
   }
 
   // Courses
@@ -348,18 +355,26 @@ export class FirebaseDatabase {
   }
 
   static async getLevelScores(levelId: string): Promise<FirebaseScore[]> {
-    // This requires a more complex query - for now, get all scores and filter
+    // TODO(P3-M3): use Firebase orderByChild('levelId') query once index is defined in security rules.
+    // Currently fetches ALL scores and filters client-side, which is an unbounded read.
     const snapshot = await get(ref(database, PATHS.scores));
     if (!snapshot.exists()) return [];
     
     const allScores: FirebaseScore[] = [];
     const users = snapshot.val();
+
+    if (!users || typeof users !== 'object' || Array.isArray(users)) {
+      return [];
+    }
     
     Object.keys(users).forEach(userId => {
       const userScores = users[userId];
+      if (!userScores || typeof userScores !== 'object' || Array.isArray(userScores)) {
+        return;
+      }
       Object.keys(userScores).forEach(scoreId => {
         const score = userScores[scoreId];
-        if (score.levelId === levelId) {
+        if (score && score.levelId === levelId) {
           allScores.push(score);
         }
       });
@@ -439,14 +454,18 @@ export class FirebaseDatabase {
   static async pruneLeaderboard(kind: LeaderboardKind, boardId: string, keepUserIds: Set<string>): Promise<void> {
     const board = await this.getLeaderboard(kind, boardId);
     if (!board) return;
-    const deletions: Promise<void>[] = [];
+
+    // P3-M4: Collect all deletions into a single multi-location update() call instead
+    // of issuing individual remove() calls in a loop, which would each be a separate
+    // round-trip to Firebase.
+    const updates: Record<string, null> = {};
     for (const userId of Object.keys(board.entries)) {
       if (!keepUserIds.has(userId)) {
-        deletions.push(this.removeLeaderboardEntry(kind, boardId, userId));
+        updates[`${this.leaderboardPath(kind, boardId)}/entries/${userId}`] = null;
       }
     }
-    if (deletions.length > 0) {
-      await Promise.allSettled(deletions);
+    if (Object.keys(updates).length > 0) {
+      await update(ref(database, '/'), updates);
     }
   }
 

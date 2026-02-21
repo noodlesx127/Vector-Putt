@@ -420,6 +420,8 @@ export function aStar(
       }
 
       const neighborK = nodeKey(nc, nr);
+      // Skip banned edges: an edge is identified by "fromKey->toKey"
+      if (bannedEdges && bannedEdges.has(`${ck}->${neighborK}`)) continue;
       // Base cost (accounts for sand/hill base cost) using avg cell cost
       let moveCost = d.w * ((grid[nr][nc].cost + grid[current.r][current.c].cost) * 0.5);
       // Directional hill penalty/reward: penalize moving uphill, slight reward for downhill

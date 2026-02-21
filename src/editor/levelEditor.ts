@@ -80,6 +80,14 @@ import {
   type OverlayHitContext,
 } from './editorHitTest';
 import { renderToolInfoBar as _renderToolInfoBar, type ToolInfoBarContext } from './editorToolInfoBar.js';
+import {
+  buildContextMenuItems as _buildContextMenuItems,
+  renderContextMenu as _renderContextMenu,
+  handleContextMenuAction as _handleContextMenuAction,
+  isPointWithinRect as _isPointWithinRect,
+  type ContextMenuContext,
+  type ContextMenuHotspot,
+} from './editorContextMenu.js';
 
 // Local palette for the editor module (matches docs/PALETTE.md and main.ts)
 const COLORS = {
@@ -444,7 +452,7 @@ class LevelEditorImpl implements LevelEditor {
   private contextMenuVisible: boolean = false;
   private contextMenuPosition: { x: number; y: number } = { x: 0, y: 0 };
   private contextMenuItems: EditorContextMenuItem[] = [];
-  private contextMenuHotspots: Array<{ action: ContextMenuAction; x: number; y: number; w: number; h: number; enabled: boolean }> = [];
+  private contextMenuHotspots: ContextMenuHotspot[] = [];
   private contextMenuHit: { kind: 'object' | 'vertex' | 'edge' | 'empty'; object?: SelectableObject | null; vertexIndex?: number; edgeIndex?: number; point?: { x: number; y: number } } = { kind: 'empty' };
   // Per-object snap to grid (move/create). Mirrors overlaySnapToGrid but for editor objects.
   private objectSnapToGrid: boolean = true;
@@ -5642,81 +5650,92 @@ class LevelEditorImpl implements LevelEditor {
   }
 
   private buildContextMenuItems(env: EditorEnv): EditorContextMenuItem[] {
-    const items: EditorContextMenuItem[] = [];
-    const hasSelection = this.selectedObjects.length > 0;
-    const clipboardHasData = this.clipboard.length > 0;
-    const hit = this.contextMenuHit;
-    const tool = this.selectedTool;
-    const polygonHit = (hit.object && (hit.object.type === 'wallsPoly' || hit.object.type === 'waterPoly' || hit.object.type === 'sandPoly')) ? hit.object : undefined;
-    const primaryPolySelection = this.selectedObjects.find(o => o.type === 'wallsPoly' || o.type === 'waterPoly' || o.type === 'sandPoly');
-    const polygonToolActive = tool === 'wallsPoly' || tool === 'waterPoly' || tool === 'sandPoly';
-    const polygonInProgress = !!this.polygonInProgress;
+    return _buildContextMenuItems(this.getContextMenuContext(), env);
+  }
 
-    const addItem = (action: ContextMenuAction, label: string, enabled = true, checked = false) => {
-      items.push({ kind: 'item', action, label, enabled, checked });
+  /** Assembles the ContextMenuContext snapshot used by all four delegated context-menu functions. */
+  private getContextMenuContext(): ContextMenuContext {
+    return {
+      // Read-only display state
+      contextMenuPosition: this.contextMenuPosition,
+      contextMenuItems: this.contextMenuItems,
+      lastMousePosition: this.lastMousePosition,
+      selectedObjects: this.selectedObjects,
+      clipboard: this.clipboard,
+      contextMenuHit: this.contextMenuHit,
+      selectedTool: this.selectedTool,
+      polygonInProgress: !!this.polygonInProgress,
+      showGrid: this.showGrid,
+      showAlignmentGuides: this.showAlignmentGuides,
+      showGuideDetails: this.showGuideDetails,
+      showRulers: this.showRulers,
+      showSlopeArrows: this.showSlopeArrows,
+      showToolInfoBar: this.showToolInfoBar,
+      previewFillOnClose: this.previewFillOnClose,
+      previewDashedNextSegment: this.previewDashedNextSegment,
+
+      // Mutation callbacks
+      onCopy: () => this.copySelectedObjects(),
+      onCut: () => this.cutSelectedObjects(),
+      onPaste: (mouseX, mouseY) => this.pasteObjects(mouseX, mouseY),
+      onPushUndoSnapshot: (description) => this.pushUndoSnapshot(description),
+      onDelete: () => this.deleteSelectedObjects(),
+      onDuplicate: () => this.duplicateSelectedObjects(),
+      onConvertRectanglesToPolygons: (env, target) => this.convertRectanglesToPolygons(env, target),
+      onAddPolygonVertexFromContext: (env) => this.addPolygonVertexFromContext(env),
+      onRemovePolygonVertexFromContext: (env) => this.removePolygonVertexFromContext(env),
+      onOpenPostRadiusFromContext: (env) => this.openPostRadiusFromContext(env),
+      onOpenHillDirectionFromContext: (env) => this.openHillDirectionFromContext(env),
+      onOpenOneWayDirectionFromContext: (env) => this.openOneWayDirectionFromContext(env),
+
+      // Toggle callbacks (each mirrors the original switch case exactly)
+      onToggleGrid: (env) => {
+        try {
+          const newShow = !env.getShowGrid();
+          env.setShowGrid?.(newShow);
+          this.showGrid = newShow;
+          env.showToast?.(`Grid ${newShow ? 'ON' : 'OFF'}`);
+        } catch {}
+      },
+      onToggleAlignmentGuides: (env) => {
+        this.showAlignmentGuides = !this.showAlignmentGuides;
+        env.showToast?.(`Alignment Guides ${this.showAlignmentGuides ? 'ON' : 'OFF'}`);
+      },
+      onToggleGuideDetails: (env) => {
+        if (this.showAlignmentGuides) {
+          this.showGuideDetails = !this.showGuideDetails;
+          env.showToast?.(`Guide Details ${this.showGuideDetails ? 'ON' : 'OFF'}`);
+        }
+      },
+      onToggleRulers: (env) => {
+        this.showRulers = !this.showRulers;
+        env.showToast?.(`Rulers ${this.showRulers ? 'ON' : 'OFF'}`);
+      },
+      onToggleSlopeArrows: (env) => {
+        this.showSlopeArrows = !this.showSlopeArrows;
+        env.showToast?.(`Slope Arrows ${this.showSlopeArrows ? 'ON' : 'OFF'}`);
+      },
+      onToggleToolInfoBar: (env) => {
+        this.showToolInfoBar = !this.showToolInfoBar;
+        env.showToast?.(`Tool Info Bar ${this.showToolInfoBar ? 'ON' : 'OFF'}`);
+      },
+      onTogglePreviewFill: (env) => {
+        this.previewFillOnClose = !this.previewFillOnClose;
+        env.showToast?.(`Preview Fill On Close ${this.previewFillOnClose ? 'ON' : 'OFF'}`);
+      },
+      onTogglePreviewDashed: (env) => {
+        this.previewDashedNextSegment = !this.previewDashedNextSegment;
+        env.showToast?.(`Dashed Next Segment ${this.previewDashedNextSegment ? 'ON' : 'OFF'}`);
+      },
+
+      // Dismiss resets all context-menu state (mirrors the final lines of the original method)
+      onDismiss: () => {
+        this.contextMenuVisible = false;
+        this.contextMenuHotspots = [];
+        this.contextMenuItems = [];
+        this.contextMenuHit = { kind: 'empty' };
+      },
     };
-    const addSeparator = () => {
-      if (items.length && items[items.length - 1].kind !== 'separator') {
-        items.push({ kind: 'separator' });
-      }
-    };
-
-    addItem('copy', 'Copy', hasSelection);
-    addItem('cut', 'Cut', hasSelection);
-    addItem('paste', 'Paste', clipboardHasData);
-    addItem('delete', 'Delete', hasSelection);
-    addItem('duplicate', 'Duplicate', hasSelection);
-
-    const rectSelection = this.selectedObjects.filter(o => o.type === 'wall' || o.type === 'oneWayWall' || o.type === 'water' || o.type === 'sand');
-    const rectFromHit = hit.kind === 'object' && hit.object && (hit.object.type === 'wall' || hit.object.type === 'oneWayWall' || hit.object.type === 'water' || hit.object.type === 'sand') ? hit.object : null;
-    if (rectFromHit || rectSelection.length > 0) {
-      addSeparator();
-      const count = rectSelection.length > 0 ? rectSelection.length : (rectFromHit ? 1 : 0);
-      const label = count <= 1 ? 'Convert to Polygon' : `Convert ${count} Rectangles to Polygons`;
-      addItem('convertToPolygon', label, true);
-    }
-
-    const showPolygonSection = !!polygonHit || !!primaryPolySelection || hit.kind === 'vertex' || hit.kind === 'edge';
-    if (showPolygonSection) {
-      addSeparator();
-      const canAddVertex = !!polygonHit || !!primaryPolySelection;
-      const canRemoveVertex = hit.kind === 'vertex' && this.canRemoveVertex(hit.object as any);
-      addItem('polygonAddVertex', 'Add Vertex Here', canAddVertex);
-      addItem('polygonRemoveVertex', 'Remove Vertex', canRemoveVertex);
-    }
-
-    if (hit.kind === 'object' && hit.object && hit.object.type === 'post') {
-      addSeparator();
-      addItem('postRadius', 'Adjust Post Radius…', true);
-    }
-
-    if (hit.kind === 'object' && hit.object && hit.object.type === 'hill') {
-      addSeparator();
-      addItem('hillDirection', 'Adjust Hill Direction…', true);
-    }
-
-    if (hit.kind === 'object' && hit.object && hit.object.type === 'oneWayWall') {
-      addSeparator();
-      addItem('oneWayDirection', 'Adjust Gate Direction…', true);
-    }
-
-    addSeparator();
-    addItem('toggleGrid', `Grid ${this.showGrid ? 'On' : 'Off'}`, true, this.showGrid);
-    addItem('toggleAlignmentGuides', `Alignment Guides ${this.showAlignmentGuides ? 'On' : 'Off'}`, true, this.showAlignmentGuides);
-    addItem('toggleGuideDetails', `Guide Details ${this.showGuideDetails ? 'On' : 'Off'}`, this.showAlignmentGuides, this.showGuideDetails);
-    addItem('toggleRulers', `Rulers ${this.showRulers ? 'On' : 'Off'}`, true, this.showRulers);
-    addItem('toggleSlopeArrows', `Slope Arrows ${this.showSlopeArrows ? 'On' : 'Off'}`, true, this.showSlopeArrows);
-    addItem('toggleToolInfoBar', `Tool Info Bar ${this.showToolInfoBar ? 'On' : 'Off'}`, true, this.showToolInfoBar);
-    addItem('togglePreviewFill', `Preview Fill On Close ${this.previewFillOnClose ? 'On' : 'Off'}`, true, this.previewFillOnClose);
-    addItem(
-      'togglePreviewDashed',
-      `Dashed Next Segment ${this.previewDashedNextSegment ? 'On' : 'Off'}`,
-      polygonToolActive || polygonInProgress || !!primaryPolySelection,
-      this.previewDashedNextSegment
-    );
-
-    if (items.length && items[0].kind === 'separator') items.shift();
-    return items;
   }
 
   private canRemoveVertex(obj: SelectableObject | null | undefined): boolean {
@@ -5728,156 +5747,11 @@ class LevelEditorImpl implements LevelEditor {
   }
 
   private renderContextMenu(ctx: CanvasRenderingContext2D): void {
-    const menuX = this.contextMenuPosition.x;
-    const menuY = this.contextMenuPosition.y;
-    const paddingX = 14;
-    const itemHeight = 22;
-    const separatorHeight = 8;
-    const maxLabelWidth = this.contextMenuItems.reduce((w, item) => {
-      if (item.kind === 'item') {
-        ctx.font = '14px system-ui, sans-serif';
-        const width = ctx.measureText(item.label).width;
-        return Math.max(w, width);
-      }
-      return w;
-    }, 0);
-    const menuWidth = Math.max(180, maxLabelWidth + paddingX * 2);
-    let menuHeight = 0;
-    for (const item of this.contextMenuItems) {
-      menuHeight += item.kind === 'separator' ? separatorHeight : itemHeight;
-    }
-
-    ctx.save();
-    const bgX = Math.min(menuX, ctx.canvas.width - menuWidth - 4);
-    const bgY = Math.min(menuY, ctx.canvas.height - menuHeight - 4);
-    ctx.fillStyle = 'rgba(0,0,0,0.85)';
-    ctx.fillRect(bgX, bgY, menuWidth, menuHeight);
-    ctx.strokeStyle = '#cfd2cf';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(bgX + 0.5, bgY + 0.5, menuWidth - 1, menuHeight - 1);
-
-    this.contextMenuHotspots = [];
-    let cy = bgY;
-    for (const item of this.contextMenuItems) {
-      if (item.kind === 'separator') {
-        cy += separatorHeight;
-        ctx.strokeStyle = 'rgba(255,255,255,0.15)';
-        ctx.beginPath();
-        ctx.moveTo(bgX + paddingX * 0.5, cy - separatorHeight / 2);
-        ctx.lineTo(bgX + menuWidth - paddingX * 0.5, cy - separatorHeight / 2);
-        ctx.stroke();
-        continue;
-      }
-      const enabled = item.enabled !== false;
-      const hover = enabled && this.isPointWithinRect(this.lastMousePosition.x, this.lastMousePosition.y, bgX, cy, menuWidth, itemHeight);
-      ctx.fillStyle = hover ? 'rgba(100,150,200,0.35)' : 'rgba(255,255,255,0.03)';
-      ctx.fillRect(bgX + 1, cy, menuWidth - 2, itemHeight);
-      ctx.font = '14px system-ui, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = enabled ? '#ffffff' : 'rgba(255,255,255,0.45)';
-      ctx.fillText(item.label, bgX + paddingX, cy + itemHeight / 2);
-      if (item.checked) {
-        ctx.fillStyle = enabled ? '#64b5f6' : 'rgba(100,150,200,0.4)';
-        ctx.beginPath();
-        ctx.arc(bgX + paddingX - 8, cy + itemHeight / 2, 4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      this.contextMenuHotspots.push({ action: item.action, x: bgX, y: cy, w: menuWidth, h: itemHeight, enabled });
-      cy += itemHeight;
-    }
-    ctx.restore();
+    this.contextMenuHotspots = _renderContextMenu(ctx, this.getContextMenuContext());
   }
 
   private handleContextMenuAction(action: ContextMenuAction, env: EditorEnv): void {
-    switch (action) {
-      case 'copy':
-        if (this.selectedObjects.length > 0) this.copySelectedObjects();
-        break;
-      case 'cut':
-        if (this.selectedObjects.length > 0) this.cutSelectedObjects();
-        break;
-      case 'paste':
-        if (this.clipboard.length > 0) this.pasteObjects(this.lastMousePosition.x, this.lastMousePosition.y);
-        break;
-      case 'delete':
-        if (this.selectedObjects.length > 0) {
-          this.pushUndoSnapshot(`Delete ${this.selectedObjects.length} object(s)`);
-          this.deleteSelectedObjects();
-        }
-        break;
-      case 'duplicate':
-        if (this.selectedObjects.length > 0) this.duplicateSelectedObjects();
-        break;
-      case 'convertToPolygon': {
-        const target = (this.contextMenuHit.kind === 'object' && this.contextMenuHit.object && (this.contextMenuHit.object.type === 'wall' || this.contextMenuHit.object.type === 'water' || this.contextMenuHit.object.type === 'sand'))
-          ? this.contextMenuHit.object
-          : null;
-        this.convertRectanglesToPolygons(env, target);
-        break;
-      }
-      case 'polygonAddVertex':
-        this.addPolygonVertexFromContext(env);
-        break;
-      case 'polygonRemoveVertex':
-        this.removePolygonVertexFromContext(env);
-        break;
-      case 'postRadius':
-        this.openPostRadiusFromContext(env);
-        break;
-      case 'hillDirection':
-        this.openHillDirectionFromContext(env);
-        break;
-      case 'oneWayDirection':
-        this.openOneWayDirectionFromContext(env);
-        break;
-      case 'toggleGrid':
-        try {
-          const newShow = !env.getShowGrid();
-          env.setShowGrid?.(newShow);
-          this.showGrid = newShow;
-          env.showToast?.(`Grid ${newShow ? 'ON' : 'OFF'}`);
-        } catch {}
-        break;
-      case 'toggleAlignmentGuides':
-        this.showAlignmentGuides = !this.showAlignmentGuides;
-        env.showToast?.(`Alignment Guides ${this.showAlignmentGuides ? 'ON' : 'OFF'}`);
-        break;
-      case 'toggleGuideDetails':
-        if (this.showAlignmentGuides) {
-          this.showGuideDetails = !this.showGuideDetails;
-          env.showToast?.(`Guide Details ${this.showGuideDetails ? 'ON' : 'OFF'}`);
-        }
-        break;
-      case 'toggleRulers':
-        this.showRulers = !this.showRulers;
-        env.showToast?.(`Rulers ${this.showRulers ? 'ON' : 'OFF'}`);
-        break;
-      case 'toggleSlopeArrows':
-        this.showSlopeArrows = !this.showSlopeArrows;
-        env.showToast?.(`Slope Arrows ${this.showSlopeArrows ? 'ON' : 'OFF'}`);
-        break;
-      case 'toggleToolInfoBar':
-        this.showToolInfoBar = !this.showToolInfoBar;
-        env.showToast?.(`Tool Info Bar ${this.showToolInfoBar ? 'ON' : 'OFF'}`);
-        break;
-      case 'togglePreviewFill':
-        this.previewFillOnClose = !this.previewFillOnClose;
-        env.showToast?.(`Preview Fill On Close ${this.previewFillOnClose ? 'ON' : 'OFF'}`);
-        break;
-      case 'togglePreviewDashed':
-        this.previewDashedNextSegment = !this.previewDashedNextSegment;
-        env.showToast?.(`Dashed Next Segment ${this.previewDashedNextSegment ? 'ON' : 'OFF'}`);
-        break;
-      default: {
-        const _exhaustive: never = action;
-        throw new Error(`Unhandled case: ${String(_exhaustive)}`);
-      }
-    }
-    this.contextMenuVisible = false;
-    this.contextMenuHotspots = [];
-    this.contextMenuItems = [];
-    this.contextMenuHit = { kind: 'empty' };
+    _handleContextMenuAction(action, this.getContextMenuContext(), env);
   }
 
   private addPolygonVertexFromContext(env: EditorEnv): void {
@@ -6008,7 +5882,7 @@ class LevelEditorImpl implements LevelEditor {
   }
 
   private isPointWithinRect(px: number, py: number, x: number, y: number, w: number, h: number): boolean {
-    return px >= x && px <= x + w && py >= y && py <= y + h;
+    return _isPointWithinRect(px, py, x, y, w, h);
   }
 
 }

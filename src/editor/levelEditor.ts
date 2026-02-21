@@ -79,6 +79,7 @@ import {
   findObjectAtPoint as _findObjectAtPoint,
   type OverlayHitContext,
 } from './editorHitTest';
+import { renderToolInfoBar as _renderToolInfoBar, type ToolInfoBarContext } from './editorToolInfoBar.js';
 
 // Local palette for the editor module (matches docs/PALETTE.md and main.ts)
 const COLORS = {
@@ -2891,239 +2892,33 @@ class LevelEditorImpl implements LevelEditor {
 
   // Bottom information toolbar for tool hints/metrics
   private renderToolInfoBar(env: EditorEnv): void {
-    const { ctx, width: WIDTH, height: HEIGHT } = env;
-    const barH = 36;
-    const x = 0, y = HEIGHT - barH;
-    const pad = 10;
-    ctx.save();
-    // Background and border per UI_Design.md
-    ctx.fillStyle = 'rgba(0,0,0,0.85)';
-    ctx.fillRect(x, y, WIDTH, barH);
-    ctx.strokeStyle = '#cfd2cf';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(x + 0.5, y + 0.5, WIDTH - 1, barH - 1);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '12px system-ui, sans-serif';
-    ctx.textBaseline = 'middle';
-
-    const titleize = (s: string) => s.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase()).trim();
-    const toolLabel = titleize(this.selectedTool);
-    const showingParOverlay = !!(this.showParCandidates && this.parCandidates && this.parCandidates.length > 0);
-
-    let leftText = '';
-    let rightText = '';
-
-    const fitText = (text: string, maxW: number) => {
-      if (maxW <= 0) return '';
-      if (ctx.measureText(text).width <= maxW) return text;
-      let t = text;
-      const ell = '…';
-      while (t.length > 0 && ctx.measureText(t + ell).width > maxW) {
-        t = t.slice(0, -1);
-      }
-      return t + ell;
+    const context: ToolInfoBarContext = {
+      selectedTool: this.selectedTool,
+      selectedDecoration: this.selectedDecoration,
+      showParCandidates: this.showParCandidates,
+      parCandidates: this.parCandidates,
+      polygonInProgress: this.polygonInProgress,
+      lastMousePosition: this.lastMousePosition,
+      lastModifiers: this.lastModifiers,
+      measureStart: this.measureStart,
+      measureEnd: this.measureEnd,
+      selectedObjects: this.selectedObjects,
+      objectSnapToGrid: this.objectSnapToGrid,
+      showGrid: this.showGrid,
+      gridSize: this.gridSize,
+      showAlignmentGuides: this.showAlignmentGuides,
+      isEditorDragging: this.isEditorDragging,
+      editorDragTool: this.editorDragTool,
+      editorDragStart: this.editorDragStart,
+      editorDragCurrent: this.editorDragCurrent,
+      currentOneWayOrientation: this.currentOneWayOrientation,
+      hillDirectionPicker: this.hillDirectionPicker,
+      oneWayDirectionPicker: this.oneWayDirectionPicker,
+      computePolygonSnap: (prev, desired, tool, modifiers, e) => this.computePolygonSnap(prev, desired, tool, modifiers, e),
+      getSelectionBounds: () => this.getSelectionBounds(),
+      editorEnv: this.env,
     };
-
-    const gridOn = (() => { try { return this.objectSnapToGrid && this.showGrid && env.getShowGrid(); } catch { return false; } })();
-    const guidesOn = this.showAlignmentGuides;
-
-    // Populate content by tool
-    const polyTools: EditorTool[] = ['wallsPoly','waterPoly','sandPoly'];
-    if (showingParOverlay) {
-      const total = this.parCandidates!.length;
-      const best = this.parCandidates![0]?.candidate;
-      const bestPar = best ? `Par ${best.par} (${best.strokes.toFixed(1)} strokes)` : '';
-      let extras: string[] = [];
-      if (best && best.autoAssistSegments >= 2) extras.push('auto-assist lanes');
-      if (best && best.downhillMomentum - best.uphillResistance > 1) extras.push('hill boost');
-      const extrasText = extras.length > 0 ? ` • ${extras.join(', ')}` : '';
-      leftText = `Suggest Par — ${total} routes • ${bestPar}${extrasText}`;
-      const k = Math.min(9, total);
-      rightText = `Click or press 1..${k} to choose • Esc: Dismiss`;
-    } else if (polyTools.includes(this.selectedTool)) {
-      const pts = this.polygonInProgress?.points || [];
-      let metrics = '';
-      if (pts.length >= 2) {
-        const lastX = pts[pts.length - 2];
-        const lastY = pts[pts.length - 1];
-        const desired = { x: this.lastMousePosition.x, y: this.lastMousePosition.y };
-        const res = this.computePolygonSnap({ x: lastX, y: lastY }, desired, this.selectedTool, { ctrl: this.lastModifiers.ctrl, shift: this.lastModifiers.shift }, env);
-        const dx = res.x - lastX, dy = res.y - lastY;
-        const len = Math.hypot(dx, dy);
-        const ang = Math.atan2(dy, dx) * 180 / Math.PI;
-        const n = Math.floor(pts.length / 2);
-        metrics = `L=${len.toFixed(1)} px  θ=${ang.toFixed(1)}°  •  Vertices: ${n}`;
-      }
-      leftText = `${toolLabel}${metrics ? ' — ' + metrics : ''}`;
-      rightText = `Enter: Close  •  Esc: Cancel  •  Backspace: Undo  •  Shift: Angle Snap  •  Ctrl: Grid-only  •  Alt: Disable Guides  •  Alt+Click Vertex: Remove  •  Double‑click Edge: Insert  •  Toggle Join Bevel  •  Snap: Grid ${gridOn ? 'On' : 'Off'}, Guides ${guidesOn ? 'On' : 'Off'}`;
-    } else if (this.selectedTool === 'measure') {
-      if (this.measureStart && this.measureEnd) {
-        const a = this.measureStart, b = this.measureEnd;
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const len = Math.hypot(dx, dy);
-        const ang = Math.atan2(dy, dx) * 180 / Math.PI;
-        leftText = `${toolLabel} — L=${len.toFixed(1)} px  θ=${ang.toFixed(1)}°  Δ=(${dx.toFixed(1)}, ${dy.toFixed(1)})`;
-      } else {
-        leftText = `${toolLabel} — Click to start, move to measure`;
-      }
-      rightText = `Enter: Pin  •  Esc: Cancel  •  Right-click: Clear  •  Double‑click: Clear Pinned`;
-    } else if (this.selectedTool === 'select') {
-      const n = this.selectedObjects.length;
-      if (n > 0) {
-        const b = this.getSelectionBounds();
-        leftText = `${toolLabel} — ${n} selected  •  ${b.w}×${b.h}`;
-      } else {
-        leftText = `${toolLabel} — Click or drag to select (Contain; Alt=Intersect)`;
-      }
-      const hasPolySel = this.selectedObjects.some(o => o.type === 'wallsPoly' || o.type === 'waterPoly' || o.type === 'sandPoly');
-      const overlaySel = (this.selectedObjects.length === 1 && (this.selectedObjects[0] as any).type === 'overlay');
-      const postSel = (this.selectedObjects.length === 1 && (this.selectedObjects[0] as any).type === 'post');
-      const oneWaySel = this.selectedObjects.some(o => o.type === 'oneWayWall');
-      const hints: string[] = [
-        'Arrows: Nudge',
-        'Shift: Axis Lock',
-        'Ctrl: Grid-only',
-        'Alt: Disable Guides'
-      ];
-      if (hasPolySel) {
-        hints.push('Alt+Click Vertex: Remove', 'Double‑click Edge: Insert Vertex');
-      } else if (overlaySel) {
-        hints.push('=/−: Scale', ',/.: Rotate');
-      } else if (postSel) {
-        hints.push('Double‑click: Change Radius');
-      } else if (oneWaySel) {
-        hints.push('R: Cycle Gate Direction', 'Shift+R: Reverse Gate Direction');
-      }
-      rightText = hints.join('  •  ');
-    } else if (this.selectedTool === 'post') {
-      // Preview post center at snapped mouse with default radius until placed
-      const gOn = (() => { try { return this.objectSnapToGrid && this.showGrid && env.getShowGrid(); } catch { return false; } })();
-      const g = (() => { try { return env.getGridSize(); } catch { return this.gridSize; } })();
-      const defR = 12;
-      let px = this.lastMousePosition.x, py = this.lastMousePosition.y;
-      if (gOn) { px = Math.round(px / g) * g; py = Math.round(py / g) * g; }
-      leftText = `${toolLabel} — Center=(${Math.round(px)}, ${Math.round(py)})  •  r=${defR}`;
-      rightText = `Click: Place  •  Double‑click Post (Select): Change Radius  •  Ctrl: Grid‑only  •  Alt: Disable Guides`;
-    } else if (this.selectedTool === 'tee' || this.selectedTool === 'cup') {
-      const gOn = (() => { try { return this.objectSnapToGrid && this.showGrid && env.getShowGrid(); } catch { return false; } })();
-      const g = (() => { try { return env.getGridSize(); } catch { return this.gridSize; } })();
-      let px = this.lastMousePosition.x, py = this.lastMousePosition.y;
-      if (gOn) { px = Math.round(px / g) * g; py = Math.round(py / g) * g; }
-      const radius = this.selectedTool === 'tee' ? 8 : 12;
-      leftText = `${toolLabel} — Center=(${Math.round(px)}, ${Math.round(py)})  •  r=${radius}`;
-      rightText = `Click: Place  •  Ctrl: Grid-only  •  Alt: Disable Guides`;
-    } else if (this.selectedTool === 'wall' || this.selectedTool === 'oneWayWall' || this.selectedTool === 'water' || this.selectedTool === 'sand' || this.selectedTool === 'bridge' || this.selectedTool === 'hill') {
-      // Rectangle drag tools
-      if (this.isEditorDragging && this.editorDragTool === this.selectedTool && this.editorDragStart && this.editorDragCurrent) {
-        const w = Math.abs(this.editorDragCurrent.x - this.editorDragStart.x);
-        const h = Math.abs(this.editorDragCurrent.y - this.editorDragStart.y);
-        leftText = `${toolLabel} — ${Math.round(w)}×${Math.round(h)}`;
-      } else {
-        leftText = `${toolLabel} — Click-drag to place`;
-        if (this.selectedTool === 'oneWayWall') {
-          const desc = describeOneWayOrientation(this.currentOneWayOrientation);
-          leftText += `  •  ${desc}`;
-          try {
-            const gsAny = this.env?.getGlobalState?.() as any;
-            const count = Array.isArray(gsAny?.oneWayWalls) ? gsAny.oneWayWalls.length : 0;
-            leftText += `  •  Gates: ${count}`;
-          } catch {}
-        }
-      }
-      if (this.selectedTool === 'hill' && this.hillDirectionPicker && this.hillDirectionPicker.visible) {
-        leftText += '  •  Pick Direction…';
-      }
-      if (this.selectedTool === 'oneWayWall' && this.oneWayDirectionPicker && this.oneWayDirectionPicker.visible) {
-        leftText += '  •  Pick Direction…';
-      }
-      if (this.selectedTool === 'oneWayWall') {
-        rightText = `Shift: Axis Lock  •  Ctrl: Grid-only  •  Alt: Disable Guides  •  R: Cycle Direction  •  Shift+R: Reverse`;
-      } else {
-        rightText = `Shift: Axis Lock  •  Ctrl: Grid-only  •  Alt: Disable Guides`;
-      }
-    } else if (this.selectedTool === 'decoration') {
-      leftText = `${toolLabel} — 32×32  •  ${this.selectedDecoration}`;
-      rightText = `Click: Place  •  Ctrl: Grid-only`;
-    } else {
-      leftText = `${toolLabel}`;
-      rightText = `Ctrl: Grid-only  •  Alt: Disable Guides  •  Snap: Grid ${gridOn ? 'On' : 'Off'}`;
-    }
-
-    // If Suggest Par routes overlay is visible, surface a picking hint on the right side
-    if (this.showParCandidates && this.parCandidates && this.parCandidates.length > 0) {
-      const k = Math.min(9, this.parCandidates.length);
-      const hint = `Pick Route: Click or press 1..${k}  •  Esc: Dismiss`;
-      // Prepend or append based on available space; we will elide later anyway
-      rightText = rightText ? `${hint}  •  ${rightText}` : hint;
-    }
-
-    // Layout left and right with elision to avoid overlap
-    const gap = 12;
-    const maxLeft = Math.max(0, WIDTH - 2 * pad - gap - Math.ceil(ctx.measureText(rightText).width));
-    const leftFitted = fitText(leftText, maxLeft);
-    const rightFitted = fitText(rightText, Math.max(0, WIDTH - 2 * pad - gap - Math.ceil(ctx.measureText(leftFitted).width)));
-
-    ctx.textAlign = 'left';
-    ctx.fillText(leftFitted, x + pad, y + barH / 2);
-    ctx.textAlign = 'right';
-    ctx.fillText(rightFitted, x + WIDTH - pad, y + barH / 2);
-    
-    // Route color legend (when Suggest Par candidates overlay is visible)
-    if (showingParOverlay && this.parCandidates) {
-      const items = Math.min(5, this.parCandidates.length);
-      // Measure legend total width (swatch + label per item + gaps)
-      const labelFor = (i: number) => `#${i + 1}`;
-      const sw = 12; // swatch size
-      const gapItem = 10;
-      const gapSwText = 6;
-      let legendW = 0;
-      for (let i = 0; i < items; i++) {
-        legendW += sw + gapSwText + Math.ceil(ctx.measureText(labelFor(i)).width);
-        if (i + 1 < items) legendW += gapItem;
-      }
-      // Compute available center span between left and right texts
-      const leftW = Math.ceil(ctx.measureText(leftFitted).width);
-      const rightW = Math.ceil(ctx.measureText(rightFitted).width);
-      const gap = 12;
-      const centerSpan = Math.max(0, WIDTH - 2 * pad - leftW - rightW - 2 * gap);
-      // If space is tight, fall back to compact labels without text (swatches only)
-      const useSwatchesOnly = legendW > centerSpan && centerSpan >= (items * (sw + gapItem) - gapItem);
-      if (useSwatchesOnly) {
-        legendW = items * (sw + gapItem) - gapItem;
-      }
-      const startX = x + pad + leftW + gap + Math.max(0, (centerSpan - legendW) / 2);
-      const cy = y + barH / 2;
-      // Draw legend centered between left and right text
-      let lx = startX;
-      ctx.textAlign = 'left';
-      for (let i = 0; i < items; i++) {
-        const { color } = this.parCandidates![i];
-        // swatch (rounded rect)
-        ctx.fillStyle = color;
-        const r = 2;
-        const sx = lx, sy = cy - sw / 2;
-        ctx.beginPath();
-        ctx.moveTo(sx + r, sy);
-        ctx.lineTo(sx + sw - r, sy);
-        ctx.quadraticCurveTo(sx + sw, sy, sx + sw, sy + r);
-        ctx.lineTo(sx + sw, sy + sw - r);
-        ctx.quadraticCurveTo(sx + sw, sy + sw, sx + sw - r, sy + sw);
-        ctx.lineTo(sx + r, sy + sw);
-        ctx.quadraticCurveTo(sx, sy + sw, sx, sy + sw - r);
-        ctx.lineTo(sx, sy + r);
-        ctx.quadraticCurveTo(sx, sy, sx + r, sy);
-        ctx.fill();
-        lx += sw + (useSwatchesOnly ? gapItem : gapSwText);
-        if (!useSwatchesOnly) {
-          ctx.fillStyle = '#ffffff';
-          const label = labelFor(i);
-          ctx.fillText(label, lx, cy);
-          lx += Math.ceil(ctx.measureText(label).width) + gapItem;
-        }
-      }
-    }
-    ctx.restore();
+    _renderToolInfoBar(env.ctx, context, env);
   }
 
   handleMouseDown(e: MouseEvent, env: EditorEnv): void {

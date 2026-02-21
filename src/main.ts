@@ -451,9 +451,10 @@ const HEIGHT = canvas.height;
 try {
   canvas.setAttribute('tabindex', '0');
   canvas.tabIndex = 0;
-} catch {}
+} catch { /* setAttribute/tabIndex are not available in some test environments — safe to skip */ }
 canvas.addEventListener('mousedown', () => {
-  try { canvas.focus({ preventScroll: true }); } catch { try { canvas.focus(); } catch {} }
+  // focusOptions (preventScroll) not supported in all browsers; fall back to plain focus().
+  try { canvas.focus({ preventScroll: true }); } catch { try { canvas.focus(); } catch { /* focus unavailable — non-fatal */ } }
 });
 // Disable default context menu to avoid interference
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1174,10 +1175,12 @@ async function playUserLevel(level: UserLevelEntry): Promise<void> {
 
 // Edit a user level (if owner/admin)
 async function editUserLevel(level: UserLevelEntry): Promise<void> {
-  // L5-21: Compare user IDs, not display names, to determine ownership
+  // L5-21: Compare user IDs to determine ownership.
+  // Display-name fallback is intentionally removed: names are non-unique and user-controlled,
+  // so falling back to them for edit/delete authorization is a security risk.
+  // Legacy levels without authorId can only be managed by admins until claimed/migrated.
   const currentUserId = getUserId();
-  const isOwner = (level.data?.meta?.authorId != null && level.data.meta.authorId === currentUserId)
-    || (level.data?.meta?.authorId == null && (level.author || '').toLowerCase() === (getUserProfile()?.name || '').toLowerCase());
+  const isOwner = level.data?.meta?.authorId != null && level.data.meta.authorId === currentUserId;
   const isAdmin = getUserProfile()?.role === 'admin';
   
   if (!isOwner && !isAdmin) {
@@ -1268,10 +1271,12 @@ async function duplicateUserLevel(level: UserLevelEntry): Promise<void> {
 
 // Delete a user level (if owner/admin)
 async function deleteUserLevel(level: UserLevelEntry): Promise<void> {
-  // L5-21: Compare user IDs, not display names, to determine ownership
+  // L5-21: Compare user IDs to determine ownership.
+  // Display-name fallback is intentionally removed: names are non-unique and user-controlled,
+  // so falling back to them for edit/delete authorization is a security risk.
+  // Legacy levels without authorId can only be managed by admins until claimed/migrated.
   const currentUserId = getUserId();
-  const isOwner = (level.data?.meta?.authorId != null && level.data.meta.authorId === currentUserId)
-    || (level.data?.meta?.authorId == null && (level.author || '').toLowerCase() === (getUserProfile()?.name || '').toLowerCase());
+  const isOwner = level.data?.meta?.authorId != null && level.data.meta.authorId === currentUserId;
   const isAdmin = getUserProfile()?.role === 'admin';
   
   if (!isOwner && !isAdmin) {
@@ -1813,7 +1818,10 @@ async function loadCoursesFromFirebase(): Promise<void> {
     }));
     
     // Add dev levels as a fallback course
-    const devLevelsEntry = await firebaseManager.levels.getAllLevels(undefined);
+    const devLevelsEntry = await firebaseManager.levels.getAllLevels(
+      getUserId() ?? undefined,
+      getUserProfile()?.role === 'admin',
+    );
     const devEntries = devLevelsEntry.filter((e: any) => {
       try { return (e?.data?.meta?.authorId === SYSTEM_AUTHOR_ID) || (e?.author === SYSTEM_AUTHOR_NAME); } catch { return false; }
     });
@@ -1844,7 +1852,10 @@ async function startDevCourseFromFirebase(): Promise<void> {
     console.warn('Firebase not ready; cannot load Dev Levels from Firebase');
     return;
   }
-  const entries = await firebaseManager.levels.getAllLevels(undefined);
+  const entries = await firebaseManager.levels.getAllLevels(
+    getUserId() ?? undefined,
+    getUserProfile()?.role === 'admin',
+  );
   // Heuristic: Dev/bundled levels authored by system
   const devEntries = entries.filter((e: any) => {
     try { return (e?.data?.meta?.authorId === SYSTEM_AUTHOR_ID) || (e?.author === SYSTEM_AUTHOR_NAME); } catch { return false; }
@@ -1894,7 +1905,10 @@ async function startFirebaseCourse(courseData: any): Promise<void> {
     }
     
     // Load all levels once, then find the ones we need in order
-    const allLevels = await firebaseManager.levels.getAllLevels(undefined);
+    const allLevels = await firebaseManager.levels.getAllLevels(
+      getUserId() ?? undefined,
+      getUserProfile()?.role === 'admin',
+    );
     const levels = [];
     
     for (const levelId of levelIds) {
@@ -2063,9 +2077,8 @@ canvas.addEventListener('mousedown', (e) => {
     const nr = getMainNameRect();
     if (p.x >= nr.x && p.x <= nr.x + nr.w && p.y >= nr.y && p.y <= nr.y + nr.h) {
       setIsEditingUserName(true);
-      try { canvas.focus({ preventScroll: true }); } catch {}
+      try { canvas.focus({ preventScroll: true }); } catch { /* preventScroll not supported in all browsers — non-fatal */ }
       return;
-
     } else {
       setIsEditingUserName(false);
     }
@@ -2745,8 +2758,7 @@ canvas.addEventListener('mousedown', (e) => {
               break;
             case 'search':
               usersSearchActive = true;
-              try { canvas.focus({ preventScroll: true }); } catch {}
-
+              try { canvas.focus({ preventScroll: true }); } catch { /* preventScroll not supported in all browsers — non-fatal */ }
               break;
             case 'promote':
             case 'demote':

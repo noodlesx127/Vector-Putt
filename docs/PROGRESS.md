@@ -3,7 +3,17 @@
 This file tracks current focus, next steps, decisions, and planned work. Completed/Changed/Fixes are recorded in `CHANGELOG.md`.
 
 ## Current Focus (2026-02-21)
-- All 13 confirmed bugs fully fixed, tested (196/196 pass), and committed
+- Wave 6 Bug Sweep complete — post-review hardening pass finished; all issues resolved.
+
+## Progress (2026-02-21) — Post-review hardening: security, access-control, and UX correctness
+
+- **CRITICAL — Non-admin `getAllLevels` fetched entire `/userLevels` tree (FIXED)**: Non-admin callers now only fetch their own user-levels via `getUserLevels(currentUserId)` instead of the full `/userLevels` subtree (`getAllUserLevels`). Admin path is unchanged. (`src/firebase/FirebaseLevelStore.ts`)
+- **CRITICAL — Ownership checks had display-name fallback (FIXED)**: `editUserLevel` and `deleteUserLevel` in `main.ts` no longer fall back to comparing `level.author` (display name) against the current user name when `authorId` is absent. Legacy levels without `authorId` now require admin for edit/delete. (`src/main.ts`)
+- **IMPORTANT — `editorSaveLoad.ts` "My Levels" filter mixed UID with display name (FIXED)**: The fallback branch `(!e.data?.meta?.authorId && e.author === username)` compared the user's UID against a display-name field. The fallback is removed; only `authorId` is used for "My Levels" classification. (`src/editor/editorSaveLoad.ts`)
+- **IMPORTANT — `getAllLevels(undefined)` callers not passing `isAdmin` (FIXED)**: All three call sites in `main.ts` now pass `getUserId() ?? undefined` and `getUserProfile()?.role === 'admin'`. Course-creator calls in `editorSaveLoad.ts` now explicitly pass `isAdmin = true`. (`src/main.ts`, `src/editor/editorSaveLoad.ts`)
+- **IMPORTANT — L5-25 toast only fired on complete stripping (FIXED)**: Toast now fires whenever the sanitized filename differs from the raw title (e.g. emoji, accented chars partially stripped, punctuation removed), not only when the result degrades all the way to `"level"`. (`src/editor/levelEditor.ts`)
+- **IMPORTANT — Empty `catch {}` blocks lacked explanatory comments (FIXED)**: Canvas-focus fallback catches and the `showToast`-in-torn-env catch now carry comments explaining why silencing is safe. (`src/main.ts`, `src/editor/levelEditor.ts`)
+- All 196 tests pass; production build succeeds.
 
 ## Progress (2026-02-21) — Complete bug sweep: all 13 bugs fixed (G4-10/12, L5-11/16/18/19/21/22/23/25/27, F3-01, P1-19)
 

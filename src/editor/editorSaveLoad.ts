@@ -254,9 +254,11 @@ export async function openLoadPicker(ctx: SaveLoadContext, env: EditorEnv): Prom
   }
 
   // Fallback: simple list flow with filters
-  // L5-23: Compare authorId (user ID) rather than author display name for ownership checks
-  const myLevels = allEntries.filter(e =>
-    (e.data?.meta?.authorId === username) || (!e.data?.meta?.authorId && e.author === username));
+  // L5-23: Compare authorId (user ID) rather than author display name for ownership checks.
+  // The display-name fallback is removed: it compared the user's UID against e.author (a display
+  // name), which could never match correctly and is an identity-concept confusion.
+  // Legacy levels without authorId are treated as "dev/system" entries until migrated.
+  const myLevels = allEntries.filter(e => e.data?.meta?.authorId === username);
   const otherUserLevels = allEntries.filter(e =>
     e.data?.meta?.authorId !== username &&
     e.author !== 'Unknown' && e.author !== 'Dev');
@@ -403,7 +405,7 @@ export async function openCourseCreator(ctx: SaveLoadContext, env: EditorEnv): P
 
   const labelForLevelId = async (id: string): Promise<string> => {
     try {
-      const all = await firebaseLevelStore.getAllLevels(env.getUserId());
+      const all = await firebaseLevelStore.getAllLevels(env.getUserId(), true);
       const found = all.find(le => le.name === id);
       return found ? found.title : id;
     } catch {
@@ -414,7 +416,7 @@ export async function openCourseCreator(ctx: SaveLoadContext, env: EditorEnv): P
   const pickLevelFromAll = async (excludeIds: Set<string>): Promise<{ id: string; title: string } | null> => {
     let all: FirebaseLevelEntry[];
     try {
-      all = await firebaseLevelStore.getAllLevels(env.getUserId());
+      all = await firebaseLevelStore.getAllLevels(env.getUserId(), true);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       console.error('pickLevelFromAll: getAllLevels failed', msg);

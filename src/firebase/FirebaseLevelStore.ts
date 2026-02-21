@@ -83,32 +83,42 @@ export class FirebaseLevelStore {
         });
       }
 
-      // User levels: prefer ALL users' levels when supported; otherwise fall back to current user's levels
-      // This fallback keeps unit tests (which mock only getUserLevels) passing.
+      // L5-22: Non-admin users must never receive the full /userLevels tree.
+      // - Admins: fetch all users' levels then return everything.
+      // - Non-admins: fetch only the current user's own levels (own drafts + public own),
+      //   and let public levels (fetched above via getLevels()) cover what others published.
+      // This keeps bandwidth and data exposure minimal for non-admin callers.
       let userLevelsCombined: FirebaseLevel[] = [];
-      const hasAllUserLevels = typeof FirebaseDatabase.getAllUserLevels === 'function';
-      if (hasAllUserLevels) {
-        try {
-          userLevelsCombined = await FirebaseDatabase.getAllUserLevels();
-        } catch (e) {
-          console.warn('getAllUserLevels failed; falling back to getUserLevels for current user', e);
-          if (currentUserId && typeof FirebaseDatabase.getUserLevels === 'function') {
-            userLevelsCombined = await FirebaseDatabase.getUserLevels(currentUserId);
+      if (isAdmin) {
+        // Admin path: read entire /userLevels subtree (privileged).
+        const hasAllUserLevels = typeof FirebaseDatabase.getAllUserLevels === 'function';
+        if (hasAllUserLevels) {
+          try {
+            userLevelsCombined = await FirebaseDatabase.getAllUserLevels();
+          } catch (e) {
+            console.warn('getAllUserLevels failed; falling back to getUserLevels for current user', e);
+            if (currentUserId && typeof FirebaseDatabase.getUserLevels === 'function') {
+              userLevelsCombined = await FirebaseDatabase.getUserLevels(currentUserId);
+            }
           }
+        } else if (currentUserId && typeof FirebaseDatabase.getUserLevels === 'function') {
+          userLevelsCombined = await FirebaseDatabase.getUserLevels(currentUserId);
         }
       } else {
+        // Non-admin path: fetch only the current user's own levels.
+        // This prevents client-side reads of other users' private drafts.
         if (currentUserId && typeof FirebaseDatabase.getUserLevels === 'function') {
-          userLevelsCombined = await FirebaseDatabase.getUserLevels(currentUserId);
+          try {
+            userLevelsCombined = await FirebaseDatabase.getUserLevels(currentUserId);
+          } catch (e) {
+            console.warn('getUserLevels failed for current user', e);
+          }
         }
       }
 
-      // L5-22: Filter user levels for non-admin users: only include public levels or
-      // levels that belong to the current user (own drafts).
-      const visibleUserLevels = isAdmin
-        ? userLevelsCombined
-        : userLevelsCombined.filter(level =>
-            level.isPublic || (currentUserId != null && level.authorId === currentUserId)
-          );
+      // For non-admins, all fetched user levels are already scoped to the current user,
+      // so no further filtering is needed. For admins, include everything.
+      const visibleUserLevels = userLevelsCombined;
 
       for (const level of visibleUserLevels) {
         if (!isLevel(level.data)) continue;

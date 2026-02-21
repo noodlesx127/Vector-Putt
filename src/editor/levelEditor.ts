@@ -73,6 +73,12 @@ import {
 import { importLevelFromScreenshot } from './importScreenshot';
 import { estimatePar, suggestCupPositions as heuristicSuggestCups, lintCupPath, computePathDebug, suggestParK, type CandidatePath } from './levelHeuristics';
 import type { PathDebug } from './levelHeuristics';
+import {
+  findPolygonVertexAtPoint as _findPolygonVertexAtPoint,
+  findPolygonEdgeNearPoint as _findPolygonEdgeNearPoint,
+  findObjectAtPoint as _findObjectAtPoint,
+  type OverlayHitContext,
+} from './editorHitTest';
 
 // Local palette for the editor module (matches docs/PALETTE.md and main.ts)
 const COLORS = {
@@ -4878,224 +4884,23 @@ class LevelEditorImpl implements LevelEditor {
     }
   }
   private findPolygonVertexAtPoint(px: number, py: number, env: EditorEnv): { obj: SelectableObject; vertexIndex: number } | null {
-    const gs = env.getGlobalState();
-    const threshold = 8; // pixels
-    type Hit = { obj: SelectableObject; vertexIndex: number; dist: number; selected: boolean };
-    const hits: Hit[] = [];
-
-    const pushHits = (arr: any[] | undefined, type: SelectableObject['type']) => {
-      if (!arr) return;
-      for (let idx = 0; idx < arr.length; idx++) {
-        const poly: any = arr[idx];
-        const pts: number[] = Array.isArray(poly.points) ? poly.points : [];
-        for (let i = 0, vi = 0; i + 1 < pts.length; i += 2, vi++) {
-          const vx = pts[i];
-          const vy = pts[i + 1];
-          const d = Math.hypot(px - vx, py - vy);
-          if (d <= threshold) {
-            const obj: SelectableObject = { type: type as any, object: poly, index: idx } as any;
-            const selected = this.selectedObjects.some(o => o.type === obj.type && (o as any).index === (obj as any).index);
-            hits.push({ obj, vertexIndex: vi, dist: d, selected });
-          }
-        }
-      }
-    };
-
-    // Prefer currently selected polygon(s) first
-    const selPolys = this.selectedObjects.filter(o => o.type === 'wallsPoly' || o.type === 'waterPoly' || o.type === 'sandPoly');
-    if (selPolys.length) {
-      for (const so of selPolys) {
-        const poly: any = (so as any).object;
-        const pts: number[] = Array.isArray(poly.points) ? poly.points : [];
-        for (let i = 0, vi = 0; i + 1 < pts.length; i += 2, vi++) {
-          const vx = pts[i];
-          const vy = pts[i + 1];
-          const d = Math.hypot(px - vx, py - vy);
-          if (d <= threshold) hits.push({ obj: so, vertexIndex: vi, dist: d, selected: true });
-        }
-      }
-    }
-
-    pushHits(gs.polyWalls as any[], 'wallsPoly');
-    pushHits(gs.watersPoly as any[], 'waterPoly');
-    pushHits(gs.sandsPoly as any[], 'sandPoly');
-
-    if (!hits.length) return null;
-    // Sort by: selected first, then distance ascending
-    hits.sort((a, b) => (Number(b.selected) - Number(a.selected)) || (a.dist - b.dist));
-    return { obj: hits[0].obj, vertexIndex: hits[0].vertexIndex };
+    return _findPolygonVertexAtPoint(px, py, this.selectedObjects, env);
   }
 
   // Compute the closest point and edge index if within threshold of any polygon edge (prefers selected polys)
   private findPolygonEdgeNearPoint(px: number, py: number, env: EditorEnv): { obj: SelectableObject; edgeIndex: number; point: { x: number; y: number } } | null {
-    const gs = env.getGlobalState();
-    const threshold = 8; // pixels
-
-    const project = (ax: number, ay: number, bx: number, by: number, px: number, py: number) => {
-      const abx = bx - ax, aby = by - ay;
-      const apx = px - ax, apy = py - ay;
-      const ab2 = abx * abx + aby * aby || 1e-6;
-      let t = (apx * abx + apy * aby) / ab2; t = Math.max(0, Math.min(1, t));
-      return { x: ax + abx * t, y: ay + aby * t };
-    };
-
-    type EdgeHit = { obj: SelectableObject; edgeIndex: number; point: { x: number; y: number }; dist: number; selected: boolean };
-    const collect = (arr: any[] | undefined, type: SelectableObject['type'], into: EdgeHit[]) => {
-      if (!arr) return;
-      for (let idx = 0; idx < arr.length; idx++) {
-        const poly: any = arr[idx];
-        const pts: number[] = Array.isArray(poly.points) ? poly.points : [];
-        const n = Math.floor(pts.length / 2);
-        if (n < 2) continue;
-        const obj: SelectableObject = { type: type as any, object: poly, index: idx } as any;
-        const isSel = this.selectedObjects.some(o => o.type === obj.type && (o as any).index === (obj as any).index);
-        for (let vi = 0; vi < n - 1; vi++) {
-          const ax = pts[vi * 2], ay = pts[vi * 2 + 1];
-          const bx = pts[(vi + 1) * 2], by = pts[(vi + 1) * 2 + 1];
-          const q = project(ax, ay, bx, by, px, py);
-          const d = Math.hypot(px - q.x, py - q.y);
-          if (d <= threshold) into.push({ obj, edgeIndex: vi, point: q, dist: d, selected: isSel });
-        }
-        // Closing edge for closed polygons: assume polygon tools close shapes; if needed, also check last->first
-        if (n >= 3) {
-          const ax = pts[(n - 1) * 2], ay = pts[(n - 1) * 2 + 1];
-          const bx = pts[0], by = pts[1];
-          const q = project(ax, ay, bx, by, px, py);
-          const d = Math.hypot(px - q.x, py - q.y);
-          if (d <= threshold) into.push({ obj, edgeIndex: n - 1, point: q, dist: d, selected: isSel });
-        }
-      }
-    };
-
-    const hits: EdgeHit[] = [];
-    const selPolys = this.selectedObjects.filter(o => o.type === 'wallsPoly' || o.type === 'waterPoly' || o.type === 'sandPoly');
-    if (selPolys.length) {
-      for (const so of selPolys) {
-        collect([ (so as any).object ], so.type as any, hits);
-      }
-    }
-    collect(gs.polyWalls as any[], 'wallsPoly', hits);
-    collect(gs.watersPoly as any[], 'waterPoly', hits);
-    collect(gs.sandsPoly as any[], 'sandPoly', hits);
-
-    if (!hits.length) return null;
-    hits.sort((a, b) => (Number(b.selected) - Number(a.selected)) || (a.dist - b.dist));
-    const h = hits[0];
-    return { obj: h.obj, edgeIndex: h.edgeIndex, point: h.point };
+    return _findPolygonEdgeNearPoint(px, py, this.selectedObjects, env);
   }
   // General object hit-test used by selection and clicking
   private findObjectAtPoint(px: number, py: number, env: EditorEnv): SelectableObject | null {
-    const gs = env.getGlobalState();
-    // Hit-test order should mirror the reverse of render order (top-most first):
-    // tee, cup, posts, polyWalls, walls, decorations, hills, bridges, sandPoly, sand, waterPoly, water
-    // Also iterate arrays in reverse to prioritize most recently drawn objects.
-
-    // Overlay (session-only): allow selection/move/resize/rotate via Select Tool when visible and not locked
-    if (this.overlayVisible && this.overlayCanvas && !this.overlayLocked) {
-      if (this.isPointInOverlay(px, py)) {
-        return { type: 'overlay', object: this.overlayTransform } as any;
-      }
-    }
-
-    // Tee (drawn last)
-    {
-      const teeObj: SelectableObject = { type: 'tee', object: { x: gs.ball.x, y: gs.ball.y, r: (gs.ball as any).r || 8 } } as any;
-      if (this.isPointInObject(px, py, teeObj)) return teeObj;
-    }
-    // Cup (drawn last)
-    {
-      const cupObj: SelectableObject = { type: 'cup', object: { x: gs.hole.x, y: gs.hole.y, r: (gs.hole as any).r || 8 } } as any;
-      if (this.isPointInObject(px, py, cupObj)) return cupObj;
-    }
-    // Posts
-    {
-      const arr = (gs.posts as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'post', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    // Polygon walls (rendered above walls)
-    {
-      const arr = (gs.polyWalls as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'wallsPoly', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    // One-way walls (rendered above walls in canvas)
-    {
-      const arr = (gs.oneWayWalls as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'oneWayWall', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    // Walls
-    {
-      const arr = (gs.walls as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'wall', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    // Decorations
-    {
-      const arr = (gs.decorations as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'decoration', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    // Hills
-    {
-      const arr = (gs.hills as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'hill', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    // Bridges
-    {
-      const arr = (gs.bridges as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'bridge', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    // Sand polys
-    {
-      const arr = (gs.sandsPoly as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'sandPoly', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    // Sand rects
-    {
-      const arr = (gs.sands as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'sand', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    // Water polys
-    {
-      const arr = (gs.watersPoly as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'waterPoly', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    // Water rects
-    {
-      const arr = (gs.waters as any[]) || [];
-      for (let i = arr.length - 1; i >= 0; i--) {
-        const obj: SelectableObject = { type: 'water', object: arr[i], index: i } as any;
-        if (this.isPointInObject(px, py, obj)) return obj;
-      }
-    }
-    return null;
+    const overlayCtx: OverlayHitContext = {
+      visible: this.overlayVisible,
+      canvas: this.overlayCanvas,
+      natural: this.overlayNatural,
+      locked: this.overlayLocked,
+      transform: this.overlayTransform,
+    };
+    return _findObjectAtPoint(px, py, this.selectedObjects, env, overlayCtx);
   }
 
   // Keyboard shortcuts

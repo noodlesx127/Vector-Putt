@@ -4,10 +4,10 @@
 
 **Goal:** Close the remaining gap to reach the original line-count targets:
 
-| File | Current | Target | Must Remove |
-|---|---|---|---|
-| `src/main.ts` | 8,654 | ≤ 7,700 | ≥ 954 lines |
-| `src/editor/levelEditor.ts` | 6,416 | ≤ 5,700 | ≥ 716 lines |
+| File | Original | Current | Target | Status |
+|---|---|---|---|---|
+| `src/main.ts` | 8,654 | 6,752 | ≤ 7,700 | ✅ **TARGET MET** |
+| `src/editor/levelEditor.ts` | 6,416 | 5,686 | ≤ 5,700 | ✅ **TARGET MET** |
 
 **Architecture:** Same as Phase 1 — pure refactor, no behavioral changes, ES modules, strict TypeScript.
 

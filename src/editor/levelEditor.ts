@@ -81,6 +81,12 @@ import {
 } from './editorHitTest';
 import { renderToolInfoBar as _renderToolInfoBar, type ToolInfoBarContext } from './editorToolInfoBar.js';
 import {
+  handleKeyDown as _handleKeyDown,
+  deleteSelectedObjects as _deleteSelectedObjects,
+  nudgeSelectedObjects as _nudgeSelectedObjects,
+  type KeyboardContext,
+} from './editorKeyboard';
+import {
   buildContextMenuItems as _buildContextMenuItems,
   renderContextMenu as _renderContextMenu,
   handleContextMenuAction as _handleContextMenuAction,
@@ -295,13 +301,6 @@ export type EditorMenuItem =
 export type EditorHotspot =
   | { kind: 'tool'; tool: EditorTool; x: number; y: number; w: number; h: number }
   | { kind: 'action'; action: EditorAction; x: number; y: number; w: number; h: number }
-  | { kind: 'menu'; menu: EditorMenuId; x: number; y: number; w: number; h: number }
-  | { kind: 'menuItem'; menu: EditorMenuId; item: EditorMenuItem; x: number; y: number; w: number; h: number };
-
-type ContextMenuAction =
-  | 'copy'
-  | 'cut'
-  | 'paste'
   | 'delete'
   | 'duplicate'
   | 'convertToPolygon'
@@ -2652,7 +2651,7 @@ class LevelEditorImpl implements LevelEditor {
     
 
     if (this.contextMenuVisible && this.contextMenuItems.length > 0) {
-      this.renderContextMenu(ctx);
+      this.contextMenuHotspots = _renderContextMenu(ctx, this.getContextMenuContext());
     }
     // Draw overlay transform handles when the overlay is selected with the Select Tool (single selection), and no menu is open
     if (
@@ -2935,13 +2934,13 @@ class LevelEditorImpl implements LevelEditor {
 
     // If a context menu is open, prioritize handling its interactions before canvas logic
     if (this.contextMenuVisible && this.contextMenuHotspots.length) {
-      const hit = this.contextMenuHotspots.find(hs => this.isPointWithinRect(p.x, p.y, hs.x, hs.y, hs.w, hs.h));
+      const hit = this.contextMenuHotspots.find(hs => _isPointWithinRect(p.x, p.y, hs.x, hs.y, hs.w, hs.h));
       if (hit) {
         // Only respond to primary-button clicks on enabled items
         if (e.button === 0) {
           e.preventDefault();
           if (hit.enabled) {
-            this.handleContextMenuAction(hit.action, env);
+            _handleContextMenuAction(hit.action, this.getContextMenuContext(), env);
           }
         }
         return;
@@ -2966,7 +2965,7 @@ class LevelEditorImpl implements LevelEditor {
       const world = env.worldFromEvent(e);
       this.contextMenuPosition = { x: world.x, y: world.y };
       this.contextMenuHit = this.computeContextMenuHit(world.x, world.y, env);
-      this.contextMenuItems = this.buildContextMenuItems(env);
+      this.contextMenuItems = _buildContextMenuItems(this.getContextMenuContext(), env);
       this.contextMenuVisible = this.contextMenuItems.some(item => item.kind === 'item');
       return;
     } else {
@@ -3892,7 +3891,7 @@ class LevelEditorImpl implements LevelEditor {
 
     // Polygon vertex/edge operations (before general hit-test) — use raw mouse for hit-test
     if (this.selectedTool === 'select') {
-      const vertexHit = this.findPolygonVertexAtPoint(rx, ry, env);
+      const vertexHit = _findPolygonVertexAtPoint(rx, ry, this.selectedObjects, env);
       if (vertexHit) {
         // Alt+Click on a vertex removes it (when polygon has > 3 vertices)
         if (e.altKey) {
@@ -3923,7 +3922,7 @@ class LevelEditorImpl implements LevelEditor {
         return;
       }
       // Double-click near an edge inserts a vertex at the closest point on the edge and begins drag
-      const edgeHit = this.findPolygonEdgeNearPoint(rx, ry, env);
+      const edgeHit = _findPolygonEdgeNearPoint(rx, ry, this.selectedObjects, env);
       if (edgeHit) {
         const now = Date.now();
         const isDouble = this.lastClickPos && (now - this.lastClickMs) < 300 && ((rx - this.lastClickPos.x) ** 2 + (ry - this.lastClickPos.y) ** 2) <= 36;
@@ -4686,14 +4685,6 @@ class LevelEditorImpl implements LevelEditor {
       return;
     }
   }
-  private findPolygonVertexAtPoint(px: number, py: number, env: EditorEnv): { obj: SelectableObject; vertexIndex: number } | null {
-    return _findPolygonVertexAtPoint(px, py, this.selectedObjects, env);
-  }
-
-  // Compute the closest point and edge index if within threshold of any polygon edge (prefers selected polys)
-  private findPolygonEdgeNearPoint(px: number, py: number, env: EditorEnv): { obj: SelectableObject; edgeIndex: number; point: { x: number; y: number } } | null {
-    return _findPolygonEdgeNearPoint(px, py, this.selectedObjects, env);
-  }
   // General object hit-test used by selection and clicking
   private findObjectAtPoint(px: number, py: number, env: EditorEnv): SelectableObject | null {
     const overlayCtx: OverlayHitContext = {
@@ -4706,287 +4697,108 @@ class LevelEditorImpl implements LevelEditor {
     return _findObjectAtPoint(px, py, this.selectedObjects, env, overlayCtx);
   }
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts — delegated to editorKeyboard.ts
   handleKeyDown(e: KeyboardEvent, env: EditorEnv): void {
-    if (env.isOverlayActive?.()) return;
-
-    const key = e.key;
-    const ctrl = e.ctrlKey || e.metaKey;
-
-    // Route selection hotkeys when Suggest Par candidates overlay is visible
-    if (this.showParCandidates && this.parCandidates && this.parCandidates.length > 0) {
-      // Allow pressing 1..9 (and up to K) to select a route directly
-      if (/^[0-9]$/.test(key)) {
-        const n = parseInt(key, 10);
-        if (n >= 1 && n <= this.parCandidates.length) {
-          e.preventDefault();
-          const idx = n - 1;
-          const chosen = this.parCandidates[idx].candidate;
-          (async () => {
-            const ok = await env.showConfirm(`Use Route #${idx + 1} — set Par to ${chosen.par}?`, 'Suggest Par');
-            if (ok) {
-              this.pushUndoSnapshot('Set par');
-              this.editorLevelData.par = chosen.par;
-              env.showToast(`Par set to ${chosen.par}`);
-            }
-            // Hide overlay either way
-            this.showParCandidates = false;
-            this.parCandidates = null;
-          })();
-          return;
-        }
-      }
-    }
-
-    // Track last mouse position might be updated elsewhere; ensure exists
-    this.lastMousePosition = this.lastMousePosition || { x: 0, y: 0 } as any;
-
-    // Polygon finalize/cancel
-    if (key === 'Enter') {
-      if (this.polygonInProgress) {
-        e.preventDefault();
-        this.finishPolygon(env);
-        return;
-      }
-      // Pin current measurement
-      if (this.selectedTool === 'measure' && this.measureStart && this.measureEnd) {
-        e.preventDefault();
-        this.pinnedMeasures.push({ a: { ...this.measureStart }, b: { ...this.measureEnd } });
-        this.measureStart = null; this.measureEnd = null;
-        try { env.showToast('Pinned measurement'); } catch {}
-        return;
-      }
-    }
-    if (key === 'Escape') {
-      e.preventDefault();
-      this.polygonInProgress = null;
-      this.measureStart = null; this.measureEnd = null;
-      this.isEditorDragging = false;
-      this.isSelectionDragging = false;
-      this.isDragMoving = false;
-      this.isResizing = false;
-      this.isGroupResizing = false;
-      this.isRotating = false;
-      this.isVertexDragging = false;
-      this.openEditorMenu = null;
-      this.postRadiusPicker = null;
-      this.hillDirectionPicker = null;
-      this.oneWayDirectionPicker = null;
-      this.suggestedCupCandidates = null;
-      this.showParCandidates = false;
-      this.parCandidates = null;
-      this.showPathPreview = false;
-      this.resizeHandleIndex = null;
-      this.resizeStartBounds = null;
-      this.resizeStartMouse = null;
-      this.dragMoveStart = null;
-      this.dragMoveOffset = { x: 0, y: 0 };
-      return;
-    }
-
-    // Overlay quick controls (handled before selection so it takes precedence when active)
-    if (this.overlayVisible && this.overlayCanvas) {
-      // Opacity adjustments
-      if (key === '[') {
-        e.preventDefault();
-        this.overlayOpacity = Math.max(0, Math.min(1, this.overlayOpacity - (e.shiftKey ? 0.10 : 0.05)));
-        return;
-      }
-      if (key === ']') {
-        e.preventDefault();
-        this.overlayOpacity = Math.max(0, Math.min(1, this.overlayOpacity + (e.shiftKey ? 0.10 : 0.05)));
-        return;
-      }
-      // Quick scale/rotate when overlay is selected and unlocked
-      const overlaySelected = (
-        this.selectedTool === 'select' && this.selectedObjects.length === 1 && (this.selectedObjects[0] as any).type === 'overlay' && !this.overlayLocked
-      );
-      if (overlaySelected) {
-        if (key === '=' || key === '+') { e.preventDefault(); this.overlayTransform.scaleX *= 1.02; this.overlayTransform.scaleY *= 1.02; return; }
-        if (key === '-') { e.preventDefault(); this.overlayTransform.scaleX *= 0.98; this.overlayTransform.scaleY *= 0.98; return; }
-        if (key === ',') { e.preventDefault(); this.overlayTransform.rotation -= (e.shiftKey ? Math.PI/12 : Math.PI/180); return; }
-        if (key === '.') { e.preventDefault(); this.overlayTransform.rotation += (e.shiftKey ? Math.PI/12 : Math.PI/180); return; }
-      }
-    }
-
-    // Arrow keys: nudge selection (Shift => larger step)
-    // One-way wall quick orientation: R to cycle (Shift+R to reverse). If picker is open, apply to gate and close.
-    if (this.selectedTool === 'oneWayWall' && key.toLowerCase() === 'r') {
-      e.preventDefault();
-      const step = e.shiftKey ? -1 : 1;
-      const newOri = cycleOneWayOrientation(this.currentOneWayOrientation, this.oneWayOrientationOrder, step);
-      this.currentOneWayOrientation = newOri;
-      if (this.oneWayDirectionPicker && this.oneWayDirectionPicker.visible) {
-        const idx = this.oneWayDirectionPicker.gateIndex;
-        this.applyOneWayOrientation(env, idx, newOri);
-        this.oneWayDirectionPicker = null;
-      }
-      return;
-    }
-
-    // Arrow keys: nudge selection (Shift => larger step)
-    if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
-      if (this.selectedObjects.length > 0) {
-        e.preventDefault();
-        this.nudgeSelectedObjects(key, e.shiftKey, env);
-      }
-      return;
-    }
-
-    if (ctrl) {
-      switch (key.toLowerCase()) {
-        case 'z':
-          e.preventDefault();
-          if (e.shiftKey) { if (this.canRedo()) this.performRedo(); }
-          else { if (this.canUndo()) this.performUndo(); }
-          return;
-        case 'y':
-          e.preventDefault();
-          if (this.canRedo()) this.performRedo();
-          return;
-        case 'c':
-          e.preventDefault();
-          if (this.selectedObjects.length > 0) this.copySelectedObjects();
-          return;
-        case 'x':
-          e.preventDefault();
-          if (this.selectedObjects.length > 0) this.cutSelectedObjects();
-          return;
-        case 'v':
-          e.preventDefault();
-          if (this.clipboard.length > 0) this.pasteObjects(this.lastMousePosition.x, this.lastMousePosition.y);
-          return;
-        case 'd':
-          e.preventDefault();
-          if (this.selectedObjects.length > 0) this.duplicateSelectedObjects();
-          return;
-        case 'g':
-          e.preventDefault();
-          try {
-            const newShow = !env.getShowGrid();
-            env.setShowGrid?.(newShow);
-            this.showGrid = newShow;
-          } catch {}
-          return;
-      }
-    }
-
-    // Toggle Path Preview overlay (debug): P
-    if (key.toLowerCase() === 'p') {
-      if (this.pathPreview && this.pathPreview.found) {
-        e.preventDefault();
-        this.showPathPreview = !this.showPathPreview;
-        env.showToast(`Path Preview ${this.showPathPreview ? 'ON' : 'OFF'}`);
-      } else {
-        // If no preview yet, compute one quickly with current grid size
-        const fair = env.fairwayRect();
-        let cellSize = 20;
-        try { const g = env.getGridSize(); if (typeof g === 'number' && g > 0) cellSize = Math.max(10, Math.min(40, g)); } catch {}
-        this.syncEditorDataFromGlobals(env);
-        this.pathPreview = computePathDebug(this.editorLevelData, fair, cellSize);
-        this.showPathPreview = !!this.pathPreview?.found;
-        env.showToast(`Path Preview ${this.showPathPreview ? 'ON' : 'OFF'} (cell=${cellSize})`);
-      }
-      return;
-    }
-
-    // Delete selection
-    if (key === 'Delete' || key === 'Backspace') {
-      if (this.selectedObjects.length > 0) {
-        e.preventDefault();
-        this.pushUndoSnapshot(`Delete ${this.selectedObjects.length} object(s)`);
-        this.deleteSelectedObjects();
-      }
-      return;
-    }
+    _handleKeyDown(e, env, this._makeKbCtx(env));
   }
 
-  // Delete currently selected objects from the level
+  /** Build a KeyboardContext proxy backed by this instance's state. */
+  private _makeKbCtx(_env: EditorEnv): KeyboardContext {
+    const self = this;
+    return {
+      get showParCandidates() { return self.showParCandidates; },
+      set showParCandidates(v) { self.showParCandidates = v; },
+      get parCandidates() { return self.parCandidates; },
+      set parCandidates(v) { self.parCandidates = v; },
+      get polygonInProgress() { return self.polygonInProgress; },
+      set polygonInProgress(v) { self.polygonInProgress = v; },
+      get selectedTool() { return self.selectedTool; },
+      get measureStart() { return self.measureStart; },
+      set measureStart(v) { self.measureStart = v; },
+      get measureEnd() { return self.measureEnd; },
+      set measureEnd(v) { self.measureEnd = v; },
+      get pinnedMeasures() { return self.pinnedMeasures; },
+      get isEditorDragging() { return self.isEditorDragging; },
+      set isEditorDragging(v) { self.isEditorDragging = v; },
+      get isSelectionDragging() { return self.isSelectionDragging; },
+      set isSelectionDragging(v) { self.isSelectionDragging = v; },
+      get isDragMoving() { return self.isDragMoving; },
+      set isDragMoving(v) { self.isDragMoving = v; },
+      get isResizing() { return self.isResizing; },
+      set isResizing(v) { self.isResizing = v; },
+      get isGroupResizing() { return self.isGroupResizing; },
+      set isGroupResizing(v) { self.isGroupResizing = v; },
+      get isRotating() { return self.isRotating; },
+      set isRotating(v) { self.isRotating = v; },
+      get isVertexDragging() { return self.isVertexDragging; },
+      set isVertexDragging(v) { self.isVertexDragging = v; },
+      get openEditorMenu() { return self.openEditorMenu; },
+      set openEditorMenu(v) { self.openEditorMenu = v; },
+      get postRadiusPicker() { return self.postRadiusPicker; },
+      set postRadiusPicker(v) { self.postRadiusPicker = v; },
+      get hillDirectionPicker() { return self.hillDirectionPicker; },
+      set hillDirectionPicker(v) { self.hillDirectionPicker = v; },
+      get oneWayDirectionPicker() { return self.oneWayDirectionPicker; },
+      set oneWayDirectionPicker(v) { self.oneWayDirectionPicker = v; },
+      get suggestedCupCandidates() { return self.suggestedCupCandidates; },
+      set suggestedCupCandidates(v) { self.suggestedCupCandidates = v; },
+      get showPathPreview() { return self.showPathPreview; },
+      set showPathPreview(v) { self.showPathPreview = v; },
+      get resizeHandleIndex() { return self.resizeHandleIndex; },
+      set resizeHandleIndex(v) { self.resizeHandleIndex = v; },
+      get resizeStartBounds() { return self.resizeStartBounds; },
+      set resizeStartBounds(v) { self.resizeStartBounds = v; },
+      get resizeStartMouse() { return self.resizeStartMouse; },
+      set resizeStartMouse(v) { self.resizeStartMouse = v; },
+      get dragMoveStart() { return self.dragMoveStart; },
+      set dragMoveStart(v) { self.dragMoveStart = v; },
+      get dragMoveOffset() { return self.dragMoveOffset; },
+      set dragMoveOffset(v) { self.dragMoveOffset = v; },
+      get overlayVisible() { return self.overlayVisible; },
+      get overlayCanvas() { return self.overlayCanvas; },
+      get overlayOpacity() { return self.overlayOpacity; },
+      set overlayOpacity(v) { self.overlayOpacity = v; },
+      get overlayTransform() { return self.overlayTransform; },
+      get overlayLocked() { return self.overlayLocked; },
+      get selectedObjects() { return self.selectedObjects; },
+      set selectedObjects(v) { self.selectedObjects = v; },
+      get currentOneWayOrientation() { return self.currentOneWayOrientation; },
+      set currentOneWayOrientation(v) { self.currentOneWayOrientation = v; },
+      get oneWayOrientationOrder() { return self.oneWayOrientationOrder; },
+      get lastMousePosition() { return self.lastMousePosition; },
+      get clipboard() { return self.clipboard; },
+      get editorLevelData() { return self.editorLevelData; },
+      set editorLevelData(v) { self.editorLevelData = v; },
+      get pathPreview() { return self.pathPreview; },
+      set pathPreview(v) { self.pathPreview = v; },
+      get showGrid() { return self.showGrid; },
+      set showGrid(v) { self.showGrid = v; },
+      finishPolygon: (env) => self.finishPolygon(env),
+      pushUndoSnapshot: (d) => self.pushUndoSnapshot(d),
+      canRedo: () => self.canRedo(),
+      canUndo: () => self.canUndo(),
+      performRedo: () => self.performRedo(),
+      performUndo: () => self.performUndo(),
+      copySelectedObjects: () => self.copySelectedObjects(),
+      cutSelectedObjects: () => self.cutSelectedObjects(),
+      pasteObjects: (x, y) => self.pasteObjects(x, y),
+      duplicateSelectedObjects: () => self.duplicateSelectedObjects(),
+      nudgeSelectedObjects: (dir, shift, env) => self.nudgeSelectedObjects(dir, shift, env),
+      deleteSelectedObjects: () => self.deleteSelectedObjects(),
+      syncEditorDataFromGlobals: (env) => self.syncEditorDataFromGlobals(env),
+      applyOneWayOrientation: (env, idx, ori) => self.applyOneWayOrientation(env, idx, ori),
+    };
+  }
+
+  // Delete currently selected objects from the level — delegated to editorKeyboard.ts
   private deleteSelectedObjects(): void {
     if (!this.env) return;
-    const env = this.env;
-    if (this.selectedObjects.length === 0) return;
-
-    const gs = env.getGlobalState();
-    let blocked = false;
-
-    // Collect indices to delete per array type
-    const del: Record<string, number[]> = {
-      wall: [], oneWayWall: [], water: [], sand: [], bridge: [], hill: [], decoration: [], post: [],
-      wallsPoly: [], waterPoly: [], sandPoly: []
-    } as any;
-
-    for (const so of this.selectedObjects) {
-      const t = so.type as SelectableObject['type'];
-      if (t === 'tee' || t === 'cup') { blocked = true; continue; }
-      if ('index' in (so as any) && typeof (so as any).index === 'number') {
-        del[t]?.push((so as any).index);
-      }
-    }
-
-    const removeFrom = (arr: any[], indices: number[]) => {
-      indices.sort((a, b) => b - a);
-      for (const i of indices) { if (i >= 0 && i < arr.length) arr.splice(i, 1); }
-    };
-
-    removeFrom(gs.walls as any[], del.wall);
-    removeFrom(gs.oneWayWalls as any[], del.oneWayWall ?? []);
-    removeFrom(gs.polyWalls as any[], del.wallsPoly);
-    removeFrom(gs.waters as any[], del.water);
-    removeFrom(gs.watersPoly as any[], del.waterPoly);
-    removeFrom(gs.sands as any[], del.sand);
-    removeFrom(gs.sandsPoly as any[], del.sandPoly);
-    removeFrom(gs.bridges as any[], del.bridge);
-    removeFrom(gs.hills as any[], del.hill);
-    removeFrom(gs.decorations as any[], del.decoration);
-    removeFrom(gs.posts as any[], del.post);
-
-    env.setGlobalState(gs);
-    this.syncEditorDataFromGlobals(env);
-    this.selectedObjects = [];
-    if (blocked) try { env.showToast('Tee/Cup cannot be deleted'); } catch {}
+    _deleteSelectedObjects(this.env, this._makeKbCtx(this.env));
   }
 
-  // Nudge selected objects by arrow keys; Shift => larger step
+  // Nudge selected objects by arrow keys — delegated to editorKeyboard.ts
   private nudgeSelectedObjects(direction: 'ArrowLeft'|'ArrowRight'|'ArrowUp'|'ArrowDown', bigStep: boolean, env: EditorEnv): void {
-    if (this.selectedObjects.length === 0) return;
-    const gs = env.getGlobalState();
-    const { x: fairX, y: fairY, w: fairW, h: fairH } = env.fairwayRect();
-    const clampX = (x: number) => Math.max(fairX, Math.min(fairX + fairW, x));
-    const clampY = (y: number) => Math.max(fairY, Math.min(fairY + fairH, y));
-    let step = 1;
-    try { const g = env.getGridSize(); if (bigStep && typeof g === 'number' && g > 0) step = Math.max(2, Math.min(40, g)); else if (bigStep) step = 10; } catch { if (bigStep) step = 10; }
-    let dx = 0, dy = 0;
-    if (direction === 'ArrowLeft') dx = -step;
-    else if (direction === 'ArrowRight') dx = step;
-    else if (direction === 'ArrowUp') dy = -step;
-    else if (direction === 'ArrowDown') dy = step;
-
-    for (const so of this.selectedObjects) {
-      const t = so.type as SelectableObject['type'];
-      const o: any = so.object as any;
-      if (t === 'wallsPoly' || t === 'waterPoly' || t === 'sandPoly') {
-        const pts: number[] = Array.isArray(o.points) ? o.points : [];
-        for (let i = 0; i + 1 < pts.length; i += 2) {
-          pts[i] = clampX(pts[i] + dx);
-          pts[i + 1] = clampY(pts[i + 1] + dy);
-        }
-      } else if (t === 'tee') {
-        const nx = clampX(o.x + dx), ny = clampY(o.y + dy);
-        o.x = nx; o.y = ny; gs.ball.x = nx; gs.ball.y = ny;
-      } else if (t === 'cup') {
-        const nx = clampX(o.x + dx), ny = clampY(o.y + dy);
-        o.x = nx; o.y = ny; gs.hole.x = nx; gs.hole.y = ny;
-      } else if (t === 'post') {
-        const nx = clampX(o.x + dx), ny = clampY(o.y + dy);
-        o.x = nx; o.y = ny;
-      } else if (t === 'wall' || t === 'oneWayWall' || t === 'water' || t === 'sand' || t === 'bridge' || t === 'hill' || t === 'decoration') {
-        if (typeof o.x === 'number') o.x = clampX(o.x + dx);
-        if (typeof o.y === 'number') o.y = clampY(o.y + dy);
-      }
-    }
-    env.setGlobalState(gs);
-    this.syncEditorDataFromGlobals(env);
+    _nudgeSelectedObjects(direction, bigStep, env, this._makeKbCtx(env));
   }
 
   // TODO: Angled Corridor stamp — unimplemented. See TODO.md:199
@@ -5640,17 +5452,13 @@ class LevelEditorImpl implements LevelEditor {
   private computeContextMenuHit(px: number, py: number, env: EditorEnv): { kind: 'object' | 'vertex' | 'edge' | 'empty'; object?: SelectableObject | null; vertexIndex?: number; edgeIndex?: number; point?: { x: number; y: number } } {
     const gsHit = this.findObjectAtPoint(px, py, env);
     if (this.selectedTool === 'select') {
-      const vertexHit = this.findPolygonVertexAtPoint(px, py, env);
+      const vertexHit = _findPolygonVertexAtPoint(px, py, this.selectedObjects, env);
       if (vertexHit) return { kind: 'vertex', object: vertexHit.obj, vertexIndex: vertexHit.vertexIndex };
-      const edgeHit = this.findPolygonEdgeNearPoint(px, py, env);
+      const edgeHit = _findPolygonEdgeNearPoint(px, py, this.selectedObjects, env);
       if (edgeHit) return { kind: 'edge', object: edgeHit.obj, edgeIndex: edgeHit.edgeIndex, point: edgeHit.point };
     }
     if (gsHit) return { kind: 'object', object: gsHit };
     return { kind: 'empty' };
-  }
-
-  private buildContextMenuItems(env: EditorEnv): EditorContextMenuItem[] {
-    return _buildContextMenuItems(this.getContextMenuContext(), env);
   }
 
   /** Assembles the ContextMenuContext snapshot used by all four delegated context-menu functions. */
@@ -5744,14 +5552,6 @@ class LevelEditorImpl implements LevelEditor {
     const poly: any = obj.object as any;
     if (!poly || !Array.isArray(poly.points)) return false;
     return poly.points.length / 2 > 3;
-  }
-
-  private renderContextMenu(ctx: CanvasRenderingContext2D): void {
-    this.contextMenuHotspots = _renderContextMenu(ctx, this.getContextMenuContext());
-  }
-
-  private handleContextMenuAction(action: ContextMenuAction, env: EditorEnv): void {
-    _handleContextMenuAction(action, this.getContextMenuContext(), env);
   }
 
   private addPolygonVertexFromContext(env: EditorEnv): void {
@@ -5879,10 +5679,6 @@ class LevelEditorImpl implements LevelEditor {
       }
     }
     return bestIndex;
-  }
-
-  private isPointWithinRect(px: number, py: number, x: number, y: number, w: number, h: number): boolean {
-    return _isPointWithinRect(px, py, x, y, w, h);
   }
 
 }

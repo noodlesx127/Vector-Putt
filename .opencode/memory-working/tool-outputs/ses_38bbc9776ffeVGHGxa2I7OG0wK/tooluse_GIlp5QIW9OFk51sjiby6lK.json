@@ -1,7 +1,0 @@
-{
-  "callID": "tooluse_GIlp5QIW9OFk51sjiby6lK",
-  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
-  "tool": "read",
-  "fullOutput": "<path>F:\\Code\\MiniGolf\\src\\editor\\levelEditor.ts</path>\n<type>file</type>\n<content>1289:   private pushUndoSnapshot(description: string): void {\n1290:     if (this.isApplyingUndoRedo) return; // Don't create snapshots during undo/redo operations\n1291:     \n1292:     const snapshot = this.createSnapshot(description);\n1293:     this.undoStack.push(snapshot);\n1294:     \n1295:     // Limit undo stack size\n1296:     if (this.undoStack.length > this.maxUndoSteps) {\n1297:       this.undoStack.shift();\n1298:     }\n1299:     \n1300:     // Clear redo stack when new action is performed\n1301:     this.redoStack = [];\n1302:   }\n1303: \n1304:   private applySnapshot(snapshot: EditorSnapshot): void {\n1305:     if (!this.env) return;\n1306:     \n1307:     this.isApplyingUndoRedo = true;\n1308:     \n\n(Showing lines 1289-1308 of 7589. Use offset=1309 to continue.)\n</content>",
-  "timestamp": 1771553751131
-}

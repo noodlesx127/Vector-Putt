@@ -14,6 +14,16 @@ import {
   applyLevelDataFixups,
   validateLevelData
 } from './filesystem';
+import {
+  type EditorSnapshot,
+  createSnapshot as _createSnapshot,
+  applySnapshot as _applySnapshot,
+  pushUndoSnapshot as _pushUndoSnapshot,
+  canUndo as _canUndo,
+  canRedo as _canRedo,
+  performUndoStep as _performUndoStep,
+  performRedoStep as _performRedoStep,
+} from './editorUndoRedo';
 import { importLevelFromScreenshot } from './importScreenshot';
 import firebaseLevelStore from '../firebase/FirebaseLevelStore';
 import type { LevelEntry as FirebaseLevelEntry } from '../firebase/FirebaseLevelStore';
@@ -366,13 +376,7 @@ export interface LevelEditor {
   getUiHotspots(): EditorHotspot[];
 }
 
-// Undo/Redo state snapshot
-type EditorSnapshot = {
-  levelData: any;
-  globalState: any;
-  timestamp: number;
-  description: string;
-};
+// Undo/Redo state snapshot — type imported from editorUndoRedo.ts
 
 class LevelEditorImpl implements LevelEditor {
   // Editor state
@@ -1256,13 +1260,7 @@ class LevelEditorImpl implements LevelEditor {
   // Undo/Redo system methods
   private createSnapshot(description: string): EditorSnapshot {
     if (!this.env) throw new Error('Editor not initialized');
-    
-    return {
-      levelData: this.editorLevelData ? JSON.parse(JSON.stringify(this.editorLevelData)) : null,
-      globalState: JSON.parse(JSON.stringify(this.env.getGlobalState())),
-      timestamp: Date.now(),
-      description
-    };
+    return _createSnapshot(this.editorLevelData, this.env, description);
   }
 
   // Public API: allow host to reset editor state
@@ -1289,35 +1287,18 @@ class LevelEditorImpl implements LevelEditor {
   }
 
   private pushUndoSnapshot(description: string, clearRedo = true): void {
-    if (this.isApplyingUndoRedo) return; // Don't create snapshots during undo/redo operations
-    
+    if (this.isApplyingUndoRedo) return;
     const snapshot = this.createSnapshot(description);
-    this.undoStack.push(snapshot);
-    
-    // Limit undo stack size
-    if (this.undoStack.length > this.maxUndoSteps) {
-      this.undoStack.shift();
-    }
-    
-    // Clear redo stack when new action is performed (unless explicitly suppressed, e.g. paste)
-    if (clearRedo) {
-      this.redoStack = [];
-    }
+    const result = _pushUndoSnapshot(this.undoStack, this.redoStack, snapshot, this.maxUndoSteps, clearRedo);
+    this.undoStack = result.undoStack;
+    this.redoStack = result.redoStack;
   }
 
   private applySnapshot(snapshot: EditorSnapshot): void {
     if (!this.env) return;
-    
     this.isApplyingUndoRedo = true;
-    
     try {
-      // Restore level data
-      this.editorLevelData = snapshot.levelData ? JSON.parse(JSON.stringify(snapshot.levelData)) : null;
-      
-      // Restore global state
-      this.env.setGlobalState(JSON.parse(JSON.stringify(snapshot.globalState)));
-      
-      // Clear selection since objects may have changed
+      this.editorLevelData = _applySnapshot(snapshot, this.env);
       this.selectedObjects = [];
       this.clearDragState();
     } finally {
@@ -1515,39 +1496,35 @@ class LevelEditorImpl implements LevelEditor {
   }
 
   private canUndo(): boolean {
-    return this.undoStack.length > 0;
+    return _canUndo(this.undoStack);
   }
 
   private canRedo(): boolean {
-    return this.redoStack.length > 0;
+    return _canRedo(this.redoStack);
   }
 
   private performUndo(): void {
-    if (!this.canUndo() || !this.env) return;
-    
-    // Save current state to redo stack
-    const currentSnapshot = this.createSnapshot('Current state before undo');
-    this.redoStack.push(currentSnapshot);
-    
-    // Apply previous state
-    const undoSnapshot = this.undoStack.pop()!;
-    this.applySnapshot(undoSnapshot);
-    
-    this.env.showToast(`Undo: ${undoSnapshot.description}`);
+    if (!this.env) return;
+    const result = _performUndoStep(this.undoStack, this.redoStack, this.editorLevelData, this.env);
+    if (!result) return;
+    this.undoStack = result.undoStack;
+    this.redoStack = result.redoStack;
+    this.editorLevelData = result.restoredLevelData;
+    this.selectedObjects = [];
+    this.clearDragState();
+    this.env.showToast(`Undo: ${result.description}`);
   }
 
   private performRedo(): void {
-    if (!this.canRedo() || !this.env) return;
-    
-    // Save current state to undo stack
-    const currentSnapshot = this.createSnapshot('Current state before redo');
-    this.undoStack.push(currentSnapshot);
-    
-    // Apply next state
-    const redoSnapshot = this.redoStack.pop()!;
-    this.applySnapshot(redoSnapshot);
-    
-    this.env.showToast(`Redo: ${redoSnapshot.description}`);
+    if (!this.env) return;
+    const result = _performRedoStep(this.undoStack, this.redoStack, this.editorLevelData, this.env);
+    if (!result) return;
+    this.undoStack = result.undoStack;
+    this.redoStack = result.redoStack;
+    this.editorLevelData = result.restoredLevelData;
+    this.selectedObjects = [];
+    this.clearDragState();
+    this.env.showToast(`Redo: ${result.description}`);
   }
 
   // Clipboard operations

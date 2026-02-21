@@ -1,7 +1,0 @@
-{
-  "callID": "tooluse_hIr6zonhrr3TWQJmsxSPux",
-  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
-  "tool": "bash",
-  "fullOutput": "F:/Code/MiniGolf/src/editor/levelEditor.ts:13:  saveLevelAsDownload,\nF:/Code/MiniGolf/src/editor/levelEditor.ts:7016:    const ok = saveLevelAsDownload(level, filename);\nF:/Code/MiniGolf/src/editor/filesystem.ts:135:export async function saveLevelToFilesystem(\nF:/Code/MiniGolf/src/editor/filesystem.ts:141:    return saveLevelAsDownload(levelData, filename);\nF:/Code/MiniGolf/src/editor/filesystem.ts:176:    console.error('saveLevelToFilesystem: failed to save to filesystem:', msg);\nF:/Code/MiniGolf/src/editor/filesystem.ts:188:export function saveLevelAsDownload(levelData: any, filename: string): boolean {\nF:/Code/MiniGolf/src/editor/filesystem.ts:202:    console.error('saveLevelAsDownload: failed to download level:', msg);\n",
-  "timestamp": 1771553830646
-}

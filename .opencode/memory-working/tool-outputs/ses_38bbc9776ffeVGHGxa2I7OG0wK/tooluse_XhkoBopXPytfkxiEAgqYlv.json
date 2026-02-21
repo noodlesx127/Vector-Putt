@@ -1,7 +1,0 @@
-{
-  "callID": "tooluse_XhkoBopXPytfkxiEAgqYlv",
-  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
-  "tool": "bash",
-  "fullOutput": "D\tREMEDIATION_PLAN.md\nSwitched to branch 'fix/wave-2b'\n43f8f0e fix(wave-2b): editor safety, LRU cache, dt clamp, IndexedDB handle persistence\nd79f146 fix(wave-2a): transactions, real-time listeners, cleanup guards, error propagation\n27e62f9 fix(wave-1): remove remaining admin name escalation and empty catch\n1d854b9 security(wave-1): remove privilege escalation, gate admin tools, migrate to Firebase Auth\n",
-  "timestamp": 1771553363949
-}

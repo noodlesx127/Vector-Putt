@@ -1,7 +1,0 @@
-{
-  "callID": "tooluse_TlgdaiF3NVm5G3Thod5Xm7",
-  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
-  "tool": "bash",
-  "fullOutput": "stash@{0}: WIP on fix/wave-2a: 2cf5b3e fix(wave-2a): F3-18 await ensureAdminInvariant; F3-19 importUsersAtomic multi-path update\nstash@{1}: WIP on fix/wave-2a: 2cf5b3e fix(wave-2a): F3-18 await ensureAdminInvariant; F3-19 importUsersAtomic multi-path update\nstash@{2}: WIP on fix/wave-2b: 27e62f9 fix(wave-1): remove remaining admin name escalation and empty catch\nstash@{3}: WIP on fix/wave-2b: 27e62f9 fix(wave-1): remove remaining admin name escalation and empty catch\nstash@{4}: On fix/wave-2a: wip before wave-2b\n",
-  "timestamp": 1771552978085
-}

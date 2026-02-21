@@ -1,7 +1,0 @@
-{
-  "callID": "tooluse_zlrMp5aJz4q62yBEphH5V1",
-  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
-  "tool": "read",
-  "fullOutput": "<path>F:\\Code\\MiniGolf\\src\\firebase\\database.ts</path>\n<type>file</type>\n<content>110:   }\n111:   const cup = d.cup as Record<string, unknown>;\n112:   if (typeof cup.x !== 'number' || typeof cup.y !== 'number') {\n113:     throw new Error('Level data cup must have numeric x and y');\n114:   }\n115: \n116:   return d as unknown as LevelData;\n117: }\n118: \n119: // Level data interface — data is unknown; callers must use validateLevelData() (P1-18)\n120: export interface FirebaseLevel {\n121:   id: string;\n122:   title: string;\n123:   authorId: string;\n124:   authorName: string;\n125:   data: unknown;\n126:   createdAt: number;\n127:   lastModified: number;\n128:   isPublic: boolean;\n129:   /** Set to true on records created for testing — used by DatabaseCleanup.isTestRecord */\n130:   isTest?: boolean;\n131: }\n132: \n133: // Score data interface\n134: export interface FirebaseScore {\n135:   userId: string;\n136:   levelId: string;\n137:   strokes: number;\n138:   timestamp: number;\n139:   courseId?: string;\n\n(Showing lines 110-139 of 643. Use offset=140 to continue.)\n</content>",
-  "timestamp": 1771553240818
-}

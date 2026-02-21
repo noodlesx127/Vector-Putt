@@ -1,7 +1,0 @@
-{
-  "callID": "tooluse_qnPCAYGFLvWTWERFQ1vjOP",
-  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
-  "tool": "bash",
-  "fullOutput": "commit d79f146be96a98100037698a0af91c8df23d5720\nAuthor: Vector Putt Developer <dev@vectorputt.local>\nDate:   Thu Feb 19 01:11:27 2026 -0500\n\n    fix(wave-2a): transactions, real-time listeners, cleanup guards, error propagation\n    \n    - F3-02: Replace read-modify-write with runTransaction in FirebaseLeaderboardStore\n    - F3-11/F3-12: Add onValue real-time listeners in FirebaseScoreStore and FirebaseLeaderboardStore\n    - F3-05/F3-15/F3-16: Improve DatabaseCleanup with Map guards, stable snapshots, isTest field detection\n    - P1-07: Add Map existence guards in DatabaseCleanup\n    - E2-21/22: Remove inner try/catch in FirebaseUsersStore.addUser to propagate errors\n    - Fix Firebase.test.ts: add onUsersChange mock and set createUser return value in delete test to prevent cross-test mock state pollution\n\n src/__tests__/Firebase.test.ts           |  23 ++++++-\n src/firebase/DatabaseCleanup.ts          |  91 ++++++++++++++--------------\n src/firebase/FirebaseLeaderboardStore.ts | 101 ++++++++++++++++++++++++-------\n src/firebase/FirebaseScoreStore.ts       |  37 +++++++++--\n src/firebase/FirebaseUsersStore.ts       |  16 +----\n src/firebase/database.ts                 |  47 +++++++++++---\n 6 files changed, 219 insertions(+), 96 deletions(-)\n",
-  "timestamp": 1771552986013
-}

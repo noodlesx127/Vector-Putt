@@ -1,7 +1,0 @@
-{
-  "callID": "tooluse_BrTggJxhkSGZjAVb7HB7Rb",
-  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
-  "tool": "bash",
-  "fullOutput": "1420:          console.log('CourseEditor: Saving course', {\n1429:          console.log('CourseEditor: Save complete for course', updated.id);\n6770:    console.log('Editor load: selected level', { id: (le as any)?.name, title: (le as any)?.title, user: username, filter: filterValue });\n6786:      console.log('Editor load: fetching by id', le.name);\n6796:      console.log('Editor load: fetched level OK', { id: le.name });\n",
-  "timestamp": 1771553731619
-}

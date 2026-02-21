@@ -1,7 +1,0 @@
-{
-  "callID": "tooluse_NuFWBO83ODU2ck67atKVmz",
-  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
-  "tool": "read",
-  "fullOutput": "<path>F:\\Code\\MiniGolf\\src\\firebase\\database.ts</path>\n<type>file</type>\n<content>344:       path = `${PATHS.levels}/${levelId}`;\n345:     }\n346: \n347:     await update(ref(database, path), {\n348:       ...updates,\n349:       lastModified: Date.now()\n350:     });\n351: <<<<<<< HEAD\n352: \n353:     console.log(`Successfully updated level ${levelId} at ${path}`);\n354: =======\n355: >>>>>>> d79f146 (fix(wave-2a): transactions, real-time listeners, cleanup guards, error propagation)\n356:   }\n357: \n358:   // F3-04: Single atomic existence check for deleteLevel\n359:   static async deleteLevel(levelId: string, userId?: string): Promise<void> {\n360:     // Prefer deleting from public levels if it exists there\n361:     const publicPath = `${PATHS.levels}/${levelId}`;\n362:     const publicRef = ref(database, publicPath);\n363:     const publicSnapshot = await get(publicRef);\n\n(Showing lines 344-363 of 648. Use offset=364 to continue.)\n</content>",
-  "timestamp": 1771553206070
-}

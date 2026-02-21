@@ -1,7 +1,0 @@
-{
-  "callID": "tooluse_2Ery2RBFu0KVDKa7ZQ6IW7",
-  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
-  "tool": "bash",
-  "fullOutput": "13:  saveLevelAsDownload,\n7008:    const ok = saveLevelAsDownload(level, filename);\n",
-  "timestamp": 1771553667747
-}

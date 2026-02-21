@@ -1,7 +1,0 @@
-{
-  "callID": "tooluse_2a87u9FuE0w6htJ6XtVqgd",
-  "sessionID": "ses_38bbc9776ffeVGHGxa2I7OG0wK",
-  "tool": "bash",
-  "fullOutput": "diff --cc src/firebase/FirebaseUsersStore.ts\nindex 354ed8a,4340cfb..0000000\n--- a/src/firebase/FirebaseUsersStore.ts\n+++ b/src/firebase/FirebaseUsersStore.ts\n@@@ -152,16 -147,8 +148,21 @@@ export class FirebaseUsersStore \n          createdAt: Date.now()\n        };\n  \n++<<<<<<< HEAD\n +      let userId: string | undefined;\n +      try {\n +        userId = await FirebaseDatabase.createUser(newUser);\n +      } catch (e) {\n +        // Swallow and fallback to local id; tests may not mock createUser\n +        console.warn('createUser failed or not mocked; falling back to local id');\n +      }\n +      if (!userId) {\n +        userId = newId();\n +      }\n++=======\n+       // E2-21/E2-22: Let createUser errors propagate; do not swallow them.\n+       const userId = await FirebaseDatabase.createUser(newUser);\n++>>>>>>> d79f146 (fix(wave-2a): transactions, real-time listeners, cleanup guards, error propagation)\n  \n        const userRecord: UserRecord = {\n          id: userId,\n",
-  "timestamp": 1771553184494
-}

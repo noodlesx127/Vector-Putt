@@ -3,7 +3,24 @@
 This file tracks current focus, next steps, decisions, and planned work. Completed/Changed/Fixes are recorded in `CHANGELOG.md`.
 
 ## Current Focus (2026-02-21)
-- Phase 5 logic/state-machine bugs and Phase 2 error-handling bugs — all fixed and committed
+- All 13 confirmed bugs fully fixed, tested (196/196 pass), and committed
+
+## Progress (2026-02-21) — Complete bug sweep: all 13 bugs fixed (G4-10/12, L5-11/16/18/19/21/22/23/25/27, F3-01, P1-19)
+
+- **G4-10 — Magic number `8` in DnD visible-rows scroll (FIXED)**: Replaced literal `8` with named constant `DND_VISIBLE_ROWS` in `src/main.ts`.
+- **G4-12 — Silent skip of `dev:` preloads (FIXED)**: Added `console.warn` when a `dev:` prefixed preload entry is skipped at runtime in `src/main.ts`.
+- **L5-11 — No fallback signal from importLevelFromScreenshot (FIXED)**: Added a module-level flag and exported `didLastImportUseFallback()` getter in `importScreenshot.ts`; `levelEditor.ts` now shows a toast warning when the fallback was triggered.
+- **L5-16 — No positive-dimension validation on oneWayWalls (FIXED)**: `filesystem.ts` now rejects any `oneWayWall` entry where `w` or `h` is ≤ 0.
+- **L5-18 — Unbounded contour-tracing safety counter (FIXED)**: Capped the safety counter to `10_000` in `importScreenshot.ts`.
+- **L5-19 — expandOrFallback can produce zero-dimension result (FIXED)**: Dimensions are now clamped to at least `1` in `importScreenshot.ts`.
+- **L5-21 — Level ownership check uses displayName instead of userId (FIXED)**: Edit/delete ownership in `main.ts` now compares `level.authorId` against `getUserProfile().id`.
+- **L5-22 — getAllLevels returns private levels to non-admin users (FIXED)**: Added `isAdmin` parameter to `FirebaseLevelStore.getAllLevels`; callers in `main.ts` and `editorSaveLoad.ts` pass the current role.
+- **L5-23 — editorSaveLoad ownership filter uses displayName (FIXED)**: Ownership filtering in `editorSaveLoad.ts` now uses `authorId` consistently.
+- **L5-25 — No warning when non-ASCII chars stripped from title (FIXED)**: `levelEditor.ts` now shows a toast if the sanitized filename differs from the original (non-ASCII chars were removed).
+- **L5-27 — Par preview path ignores terrain (FIXED)**: `buildGrid` is now used in the par-preview render path in `levelEditor.ts` to map path cells back to terrain, enabling sand/hill indicators in the overlay.
+- **F3-01 — ensureLeaderboard creation is not atomic (FIXED)**: `database.ts` converted `ensureLeaderboard` to use a Firebase transaction so concurrent creates do not stomp each other.
+- **P1-19 — `(canvas as any).focus()` casts throughout main.ts (FIXED)**: All `(canvas as any).focus({ preventScroll: true })` casts replaced with `canvas.focus({ preventScroll: true })` — valid because `HTMLCanvasElement` extends `HTMLElement` which has `focus(options?: FocusOptions)`.
+- All 196 tests pass; production build succeeds.
 
 ## Progress (2026-02-21) — Level Editor bug fixes (L5-04/15/17/24/29/30, E2-04/05)
 

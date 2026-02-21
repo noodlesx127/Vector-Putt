@@ -5,6 +5,145 @@ import { exposeAdminCleanupIfAuthorized } from './firebase/AdminCleanup';
 import { levelEditor } from './editor/levelEditor';
 import { computePolysFromThresholds, buildDefaultThresholds, importLevelFromAnnotations, AnnotationData, AnnotationOptions, findAnnotationAtPoint } from './editor/importScreenshot';
 import { LruCache } from './LruCache';
+import {
+  initThumbnails,
+  generateLevelThumbnail,
+  getLevelThumbnail,
+  getCourseThumbnail,
+  courseThumbnailCache,
+  courseImageCache,
+  loadLevelThumbCache,
+  loadLevelImageCache,
+  type UserLevelEntry,
+} from './LevelThumbnail';
+
+import {
+  type GameSettingsField,
+  type GameSettingsHotspot,
+  type GameSettingsState,
+  getGameSettingsHotspots,
+  setGameSettingsHotspots,
+  getGameSettingsState,
+  setGameSettingsState,
+  getGameSettingsPrev,
+  setGameSettingsPrev,
+  getBallRadiusSetting,
+  setBallRadiusSetting,
+  GAME_SETTINGS_DEFAULTS,
+  BALL_RADIUS_MIN,
+  BALL_RADIUS_MAX,
+} from './GameSettingsPanel.js';
+
+import {
+  type UserRole,
+  type UserProfile,
+  type UserScores,
+  initUserIdentity,
+  getUserProfile,
+  setUserProfile,
+  getIsEditingUserName,
+  setIsEditingUserName,
+  getUserScores,
+  getUserId,
+  loadUserProfile,
+  saveUserProfile,
+  loadUserScores,
+  saveUserScores,
+  recordScore,
+  getBestScore,
+  isNameDisabled,
+  isStartEnabled,
+} from './UserIdentity.js';
+
+import {
+  type LeaderboardTab,
+  type LeaderboardsAdminHotspot,
+  type LeaderboardKind,
+  initLeaderboardsAdmin,
+  getLeaderboardsAdminState,
+  getLeaderboardsSettingsDraft,
+  getLeaderboardsAdminHotspots,
+  setLeaderboardsAdminHotspots,
+  getLeaderboardsAdminHoverIndex,
+  setLeaderboardsAdminHoverIndex,
+  getLeaderboardsAdminHoverAction,
+  setLeaderboardsAdminHoverAction,
+  getLeaderboardsVisibleCount,
+  clampLeaderboardsScroll,
+  getSelectedLeaderboardBoard,
+  leaderboardKindForTab,
+  switchLeaderboardsTab,
+  setLeaderboardsSelectedIndex,
+  toggleLeaderboardsResets,
+  toggleLeaderboardsAllowTies,
+  cycleLeaderboardsVisibility,
+  adjustLeaderboardsRetentionDays,
+  adjustLeaderboardsMaxEntries,
+  saveLeaderboardsSettings,
+  reloadLeaderboardsSettings,
+  resetLeaderboardBoard,
+  pruneLeaderboardBoard,
+  applyRetentionToLeaderboard,
+  refreshLeaderboardsAdminBoards,
+  openLeaderboardsAdminPanel,
+  LEADERBOARD_ITEM_HEIGHT,
+  LEADERBOARD_ITEM_GAP,
+  LEADERBOARD_RETENTION_STEP,
+  LEADERBOARD_MAX_STEP,
+} from './LeaderboardsAdmin.js';
+
+import {
+  type SummaryMode,
+  type SummaryHotspot,
+  initSummaryScreen,
+  getSummaryMode,
+  setSummaryMode,
+  getSummaryOrigin,
+  setSummaryOrigin,
+  getSummaryHotspots,
+  getSummaryFocusIndex,
+  setSummaryFocusIndex,
+  getSummaryScrollOffset,
+  setSummaryScrollOffset,
+  getSummaryRowHeight,
+  resetSummaryHotspots,
+  getSummaryLayout,
+  getCourseSummaryScrollMetrics,
+  renderSummaryScreen,
+  handleSummaryAction,
+  restartFromSummary,
+  goToMainMenuFromSummary,
+} from './SummaryScreen.js';
+
+import type {
+  Wall,
+  Rect,
+  Circle,
+  Poly,
+  OneWayOrientation,
+  OneWayWall,
+  Decoration,
+  Slope,
+  Level,
+} from './types.js';
+
+import {
+  type SavedLevelV1,
+  type LevelsDocV1,
+  type LevelSource,
+  type LevelEntry,
+  initLevelAdapter,
+  adaptFirebaseLevelToMain,
+  adaptMainLevelToFirebase,
+  readLevelsDoc,
+  writeLevelsDoc,
+  scanFilesystemLevels,
+  loadFilesystemLevel,
+  saveFilesystemLevel,
+  getAllLevels,
+  invalidateFilesystemCache,
+  validateLevelSchema,
+} from './LevelAdapter.js';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -15,56 +154,30 @@ function isDevBuild(): boolean {
   return import.meta.env.DEV === true;
 }
 
-// Course thumbnails (generated from first level in the course)
-const courseThumbnailCache = new Map<string, string>();
-const courseImageCache = new Map<string, HTMLImageElement>();
-
-function getCourseThumbnail(course: { id: string; courseData?: any }): string {
-  const key = String(course.id || '');
-  if (!key) return '';
-  if (courseThumbnailCache.has(key)) return courseThumbnailCache.get(key)!;
-  // Kick off async generation (simple: first level's thumbnail)
-  (async () => {
-    try {
-      if (!firebaseReady) return;
-      const levelIds: string[] = course.courseData?.levelIds || [];
-      const firstId = levelIds[0];
-      if (!firstId) return;
-      const all = await firebaseManager.levels.getAllLevels(undefined);
-      const entry = all.find((e: any) => e?.name === firstId);
-      if (!entry || !entry.data) return;
-      const thumb = generateLevelThumbnail(entry.data);
-      courseThumbnailCache.set(key, thumb);
-    } catch (err) {
-      console.warn('Failed to generate course thumbnail for', key, err);
-    }
-  })();
-  return '';
-}
 
 // Ensure the current profile (by name) is synchronized with Firebase users
-// Sets userProfile.id to the Firebase ID. No legacy migrations are performed.
+// Sets getUserProfile().id to the Firebase ID. No legacy migrations are performed.
 async function ensureUserSyncedWithFirebase(): Promise<void> {
   try {
-    const name = (userProfile.name || '').trim();
+    const name = (getUserProfile().name || '').trim();
     if (!name) return;
     if (!firebaseReady) return;
 
     const all = firebaseManager.users.getAll();
     const match = all.find((u: any) => (u.name || '').toLowerCase() === name.toLowerCase());
     if (match) {
-      userProfile.role = match.role as any;
-      userProfile.id = match.id;
+      getUserProfile().role = match.role as any;
+      getUserProfile().id = match.id;
       saveUserProfile();
-      exposeAdminCleanupIfAuthorized(userProfile.role);
+      exposeAdminCleanupIfAuthorized(getUserProfile().role);
     } else {
       const defaultRole = 'user';
       const rec = await firebaseManager.users.addUser(name, defaultRole as any);
 
-      userProfile.role = rec.role as any;
-      userProfile.id = rec.id;
+      getUserProfile().role = rec.role as any;
+      getUserProfile().id = rec.id;
       saveUserProfile();
-      exposeAdminCleanupIfAuthorized(userProfile.role);
+      exposeAdminCleanupIfAuthorized(getUserProfile().role);
     }
   } catch (e) {
     console.error('ensureUserSyncedWithFirebase failed:', e);
@@ -72,32 +185,15 @@ async function ensureUserSyncedWithFirebase(): Promise<void> {
 }
  
 function getUsername(): string {
-  return (userProfile.name || '').trim() || 'Player';
+  return (getUserProfile().name || '').trim() || 'Player';
 }
 
 // End ensureUserSyncedWithFirebase
 
-// Multilevel persistence (vp.levels.v1)
-type SavedLevelV1 = { id: string; level: Level };
-type LevelsDocV1 = { version: 1; levels: SavedLevelV1[] };
-const LS_LEVELS_KEY = 'vp.levels.v1';
 
 // System/built-in author identity constants
 const SYSTEM_AUTHOR_ID = 'system' as const;
 const SYSTEM_AUTHOR_NAME = 'Game Developer' as const;
-
-// Filesystem integration
-type LevelSource = 'localStorage' | 'filesystem' | 'firebase';
-type LevelEntry = {
-  id: string;
-  level: Level;
-  source: LevelSource;
-  filename?: string; // for filesystem levels
-};
-
-// Cache for filesystem levels
-let filesystemLevelsCache: LevelEntry[] = [];
-let filesystemCacheValid = false;
 
 function newLevelId(): string {
   return 'lvl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
@@ -1395,377 +1491,6 @@ function handleOverlayMouseUp(e: MouseEvent): void {
 }
 canvas.addEventListener('mouseup', handleOverlayMouseUp, { capture: true });
 
-// Type adapter to convert between Firebase and main app Level formats
-function adaptFirebaseLevelToMain(firebaseLevel: any): Level {
-  const level = { ...firebaseLevel };
-  
-  // Convert polygon points from Firebase format {x,y}[] to main app format number[]
-  const normalizePoly = (arr: any[]) => arr.map((poly: any) => {
-    const pts = poly?.points ?? [];
-    if (Array.isArray(pts) && pts.length > 0 && typeof pts[0] === 'number') {
-      // Already number[]
-      return { points: pts };
-    }
-    // Assume array of {x,y}
-    return { points: Array.isArray(pts) ? pts.flatMap((p: any) => [p.x, p.y]) : [] };
-  });
-  if (Array.isArray(level.wallsPoly)) level.wallsPoly = normalizePoly(level.wallsPoly);
-  if (Array.isArray(level.waterPoly)) level.waterPoly = normalizePoly(level.waterPoly);
-  if (Array.isArray(level.sandPoly)) level.sandPoly = normalizePoly(level.sandPoly);
-  // Normalize posts radius property for engine (expects r)
-  if (Array.isArray(level.posts)) {
-    level.posts = level.posts.map((p: any) => ({ ...p, r: (p?.r ?? p?.radius ?? 8) }));
-  }
-  // Ensure cup radius is provided
-  if (level.cup && typeof level.cup.r !== 'number') {
-    level.cup.r = 12;
-  }
-  
-  // Ensure required fields exist
-  if (!level.course) level.course = { index: 1, total: 1, title: level.meta?.title || 'Untitled' };
-  if (!level.par) level.par = level.meta?.par || 3;
-  
-  return level;
-}
-
-function adaptMainLevelToFirebase(mainLevel: Level): any {
-  const level = { ...mainLevel };
-  
-  // Convert polygon points from main app format number[] to Firebase format {x,y}[]
-  if (level.wallsPoly) {
-    (level as any).wallsPoly = level.wallsPoly.map((poly: any) => {
-      const points = [];
-      for (let i = 0; i < poly.points.length; i += 2) {
-        points.push({ x: poly.points[i], y: poly.points[i + 1] });
-      }
-      return { points };
-    });
-  }
-  if (level.waterPoly) {
-    (level as any).waterPoly = level.waterPoly.map((poly: any) => {
-      const points = [];
-      for (let i = 0; i < poly.points.length; i += 2) {
-        points.push({ x: poly.points[i], y: poly.points[i + 1] });
-      }
-      return { points };
-    });
-  }
-  if (level.sandPoly) {
-    (level as any).sandPoly = level.sandPoly.map((poly: any) => {
-      const points = [];
-      for (let i = 0; i < poly.points.length; i += 2) {
-        points.push({ x: poly.points[i], y: poly.points[i + 1] });
-      }
-      return { points };
-    });
-  }
-  
-  // Move course/par info to meta
-  if (!level.meta) level.meta = {} as any;
-  (level.meta as any).title = level.course?.title;
-  (level.meta as any).par = level.par;
-  
-  return level;
-}
-
-// Level storage now handled by Firebase
-async function readLevelsDoc(): Promise<LevelsDocV1> {
-  if (!firebaseReady) return { version: 1, levels: [] };
-  
-  try {
-    const userId = (userProfile.role === 'admin') ? undefined : getUserId();
-    const levelEntries = await firebaseManager.levels.getAllLevels(userId);
-    const savedLevels: SavedLevelV1[] = levelEntries.map(entry => ({
-      id: entry.name,
-      level: adaptFirebaseLevelToMain(entry.data)
-    }));
-    return { version: 1, levels: savedLevels };
-  } catch (error) {
-    console.error('Failed to read levels from Firebase:', error);
-    return { version: 1, levels: [] };
-  }
-}
-
-async function writeLevelsDoc(doc: LevelsDocV1): Promise<void> {
-  if (!firebaseReady) return;
-  
-  try {
-    // Save each level to Firebase
-    const userId = getUserId();
-    for (const savedLevel of doc.levels) {
-      const firebaseLevel = adaptMainLevelToFirebase(savedLevel.level);
-      await firebaseManager.levels.saveLevel(firebaseLevel, savedLevel.id, userId);
-    }
-  } catch (error) {
-    console.error('Failed to write levels to Firebase:', error);
-  }
-}
-
-// Filesystem operations
-async function scanFilesystemLevels(): Promise<LevelEntry[]> {
-  // Only available during development builds to avoid 404s in production
-  if (!isDevBuild()) {
-    return [];
-  }
-  try {
-    const levels: LevelEntry[] = [];
-    
-    // Known level files to try loading (fallback for dev mode)
-    const knownLevels = [
-      'level1.json', 'level2.json', 'level3.json', 'level4.json', 
-      'level5.json', 'level6.json', 'level7.json', 'level8.json'
-    ];
-    
-    // First try to scan directory (works in production)
-    try {
-      const response = await fetch('/levels/');
-      if (response.ok) {
-        const html = await response.text();
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(html, 'text/html');
-        const links = doc.querySelectorAll('a[href$=".json"]');
-        
-        if (links.length > 0) {
-          for (const link of links) {
-            const href = link.getAttribute('href');
-            if (!href || href === 'course.json') continue;
-            
-            try {
-              const levelData = await loadFilesystemLevel(href);
-              if (levelData) {
-                const id = `fs_${href.replace('.json', '')}`;
-                levels.push({
-                  id,
-                  level: levelData,
-                  source: 'filesystem',
-                  filename: href
-                });
-              }
-            } catch (error) {
-              console.warn(`Failed to load level ${href}:`, error);
-            }
-          }
-          return levels;
-        }
-      }
-    } catch (error) {
-      // Directory listing failed; fall through to known level files
-    }
-    
-    // Fallback: try known level files directly
-    for (const filename of knownLevels) {
-      try {
-        const levelData = await loadFilesystemLevel(filename);
-        if (levelData) {
-          const id = `fs_${filename.replace('.json', '')}`;
-          levels.push({
-            id,
-            level: levelData,
-            source: 'filesystem',
-            filename
-          });
-        }
-      } catch (error) {
-        // Silently continue - level file doesn't exist
-      }
-    }
-    
-    return levels;
-  } catch (error) {
-    console.warn('Failed to scan filesystem levels:', error);
-    return [];
-  }
-}
-
-async function loadFilesystemLevel(filename: string): Promise<Level | null> {
-  try {
-    const response = await fetch(`/levels/${filename}`);
-    if (!response.ok) return null;
-    
-    const levelData = await response.json() as Level;
-    
-    // Schema validation
-    const validation = validateLevelSchema(levelData);
-    if (!validation.valid) {
-      console.warn(`Invalid level schema in ${filename}:`, validation.errors);
-      return null;
-    }
-    
-    return levelData;
-  } catch (error) {
-    console.warn(`Failed to load filesystem level ${filename}:`, error);
-    return null;
-  }
-}
-
-async function saveFilesystemLevel(level: Level, filename: string, userDirectory?: boolean): Promise<boolean> {
-  try {
-    // Determine save path based on user preference
-    let suggestedPath = filename;
-    if (userDirectory && userProfile.name) {
-      const sanitizedUsername = userProfile.name.replace(/[^a-zA-Z0-9\s-]/g, '').replace(/\s+/g, '_');
-      suggestedPath = `User_Levels/${sanitizedUsername}/${filename}`;
-    }
-    
-    // In a real filesystem integration, this would write to the actual filesystem
-    // For now, we'll use the File System Access API if available, or fall back to download
-    
-    if ('showSaveFilePicker' in window) {
-      // Use File System Access API
-      const fileHandle = await (window as any).showSaveFilePicker({
-        suggestedName: filename,
-        types: [{
-          description: 'Level files',
-          accept: { 'application/json': ['.json'] }
-        }]
-      });
-      
-      const writable = await fileHandle.createWritable();
-      await writable.write(JSON.stringify(level, null, 2));
-      await writable.close();
-      
-      return true;
-    } else {
-      // Fall back to download with suggested directory structure in filename
-      const downloadFilename = userDirectory ? suggestedPath.replace(/\//g, '_') : filename;
-      const blob = new Blob([JSON.stringify(level, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = downloadFilename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      
-      return true;
-    }
-  } catch (error) {
-    console.warn(`Failed to save filesystem level ${filename}:`, error);
-    return false;
-  }
-}
-
-// Combined level operations
-async function getAllLevels(): Promise<LevelEntry[]> {
-  const allLevels: LevelEntry[] = [];
-  
-  // Get Firebase levels
-  if (firebaseReady) {
-    try {
-      const userId = (userProfile.role === 'admin') ? undefined : getUserId();
-      const firebaseLevels = await firebaseManager.levels.getAllLevels(userId);
-      for (const levelEntry of firebaseLevels) {
-        allLevels.push({
-          id: levelEntry.name,
-          level: adaptFirebaseLevelToMain(levelEntry.data),
-          source: 'firebase'
-        });
-      }
-    } catch (error) {
-      console.error('Failed to get Firebase levels:', error);
-    }
-  }
-  
-  // Get filesystem levels (cached)
-  if (!filesystemCacheValid) {
-    filesystemLevelsCache = await scanFilesystemLevels();
-    filesystemCacheValid = true;
-  }
-  
-  allLevels.push(...filesystemLevelsCache);
-  
-  return allLevels;
-}
-
-function invalidateFilesystemCache(): void {
-  filesystemCacheValid = false;
-}
-
-// Schema validation
-function validateLevelSchema(data: any): { valid: boolean; errors: string[] } {
-  const errors: string[] = [];
-  
-  if (!data || typeof data !== 'object') {
-    errors.push('Level data must be an object');
-    return { valid: false, errors };
-  }
-  
-  // Required fields
-  if (!data.canvas || typeof data.canvas !== 'object') {
-    errors.push('Missing or invalid canvas field');
-  } else {
-    if (typeof data.canvas.width !== 'number' || data.canvas.width <= 0) {
-      errors.push('Canvas width must be a positive number');
-    }
-    if (typeof data.canvas.height !== 'number' || data.canvas.height <= 0) {
-      errors.push('Canvas height must be a positive number');
-    }
-  }
-  
-  if (!data.tee || typeof data.tee !== 'object') {
-    errors.push('Missing or invalid tee field');
-  } else {
-    if (typeof data.tee.x !== 'number' || typeof data.tee.y !== 'number') {
-      errors.push('Tee position must have numeric x and y coordinates');
-    }
-  }
-  
-  if (!data.cup || typeof data.cup !== 'object') {
-    errors.push('Missing or invalid cup field');
-  } else {
-    if (typeof data.cup.x !== 'number' || typeof data.cup.y !== 'number') {
-      errors.push('Cup position must have numeric x and y coordinates');
-    }
-    if (data.cup.r !== undefined && (typeof data.cup.r !== 'number' || data.cup.r <= 0)) {
-      errors.push('Cup radius must be a positive number');
-    }
-  }
-  
-  // Optional but validated if present
-  if (data.par !== undefined && (typeof data.par !== 'number' || data.par < 1)) {
-    errors.push('Par must be a positive number');
-  }
-  
-  // Validate arrays if present
-  const arrayFields = ['walls', 'wallsPoly', 'posts', 'bridges', 'water', 'waterPoly', 'sand', 'sandPoly', 'hills', 'decorations'];
-  for (const field of arrayFields) {
-    if (data[field] !== undefined && !Array.isArray(data[field])) {
-      errors.push(`${field} must be an array if present`);
-    }
-  }
-  
-  // Validate wall objects
-  if (Array.isArray(data.walls)) {
-    data.walls.forEach((wall: any, i: number) => {
-      if (!wall || typeof wall !== 'object') {
-        errors.push(`Wall ${i} must be an object`);
-      } else {
-        const requiredFields = ['x', 'y', 'w', 'h'];
-        for (const field of requiredFields) {
-          if (typeof wall[field] !== 'number') {
-            errors.push(`Wall ${i} missing or invalid ${field}`);
-          }
-        }
-      }
-    });
-  }
-  
-  // Validate posts
-  if (Array.isArray(data.posts)) {
-    data.posts.forEach((post: any, i: number) => {
-      if (!post || typeof post !== 'object') {
-        errors.push(`Post ${i} must be an object`);
-      } else {
-        if (typeof post.x !== 'number' || typeof post.y !== 'number' || typeof post.r !== 'number') {
-          errors.push(`Post ${i} must have numeric x, y, and r fields`);
-        }
-      }
-    });
-  }
-  
-  return { valid: errors.length === 0, errors };
-}
 
 // Load levels from Firebase for Load Levels overlay
 async function loadLevelsFromFirebase(): Promise<Array<{ id: string; title: string; author: string; source: 'built-in' | 'cloud' | 'local'; data: any; lastModified?: number }>> {
@@ -1842,374 +1567,6 @@ type AdminMenuHotspot = {
 };
 let adminMenuHotspots: AdminMenuHotspot[] = [];
 
-type LeaderboardTab = 'levels' | 'courses';
-type LeaderboardsAdminHotspot = {
-  kind:
-    | 'back'
-    | 'tabLevels'
-    | 'tabCourses'
-    | 'refresh'
-    | 'boardItem'
-    | 'resetBoard'
-    | 'pruneBoard'
-    | 'applyRetention'
-    | 'saveSettings'
-    | 'reloadSettings'
-    | 'toggleResets'
-    | 'toggleAllowTies'
-    | 'cycleVisibility'
-    | 'retentionMinus'
-    | 'retentionPlus'
-    | 'maxMinus'
-    | 'maxPlus';
-  x: number; y: number; w: number; h: number;
-  boardId?: string;
-  index?: number;
-};
-let leaderboardsAdminHotspots: LeaderboardsAdminHotspot[] = [];
-let leaderboardsAdminState: {
-  tab: LeaderboardTab;
-  boards: LeaderboardBoard[];
-  selectedIndex: number;
-  scrollOffset: number;
-  loadingBoards: boolean;
-  loadingSettings: boolean;
-  savingSettings: boolean;
-  message: string;
-} = {
-  tab: 'levels',
-  boards: [],
-  selectedIndex: -1,
-  scrollOffset: 0,
-  loadingBoards: false,
-  loadingSettings: false,
-  savingSettings: false,
-  message: ''
-};
-let leaderboardsSettingsDraft: LeaderboardSettings = {
-  resetsEnabled: true,
-  retentionDays: 365,
-  visibility: 'public',
-  allowTies: false,
-  maxEntriesPerBoard: 100,
-  lastModified: 0
-};
-let leaderboardsAdminBoardsToken: symbol | null = null;
-let leaderboardsAdminSettingsToken: symbol | null = null;
-
-// Admin Game Settings state
-type GameSettingsField = 'slope' | 'friction' | 'sand' | 'baseline' | 'turnPenalty' | 'hillBump' | 'bankWeight' | 'ballRadius';
-type GameSettingsHotspot = { kind: 'minus' | 'plus' | 'slider' | 'save' | 'cancel' | 'back' | 'defaults' | 'previous'; field?: GameSettingsField; x: number; y: number; w: number; h: number };
-let gameSettingsHotspots: GameSettingsHotspot[] = [];
-let gameSettingsState: { slopeAccel: number; frictionK: number; sandMultiplier: number; baselineShotPx: number; turnPenaltyPerTurn: number; hillBump: number; bankWeight: number; ballRadius: number } = {
-  slopeAccel: 720,
-  frictionK: 1.2,
-  sandMultiplier: 6.0,
-  baselineShotPx: 320,
-  turnPenaltyPerTurn: 0.08,
-  hillBump: 0.2,
-  bankWeight: 0.12,
-  ballRadius: 8
-};
-
-// Defaults and previous snapshot
-const GAME_SETTINGS_DEFAULTS: { slopeAccel: number; frictionK: number; sandMultiplier: number; baselineShotPx: number; turnPenaltyPerTurn: number; hillBump: number; bankWeight: number; ballRadius: number } = {
-  slopeAccel: 720,
-  frictionK: 1.2,
-  sandMultiplier: 6.0,
-  baselineShotPx: 320,
-  turnPenaltyPerTurn: 0.08,
-  hillBump: 0.2,
-  bankWeight: 0.12,
-  ballRadius: 8
-};
-let gameSettingsPrev: { slopeAccel: number; frictionK: number; sandMultiplier: number; baselineShotPx: number; turnPenaltyPerTurn: number; hillBump: number; bankWeight: number; ballRadius: number } | null = null;
-const BALL_RADIUS_MIN = 6;
-const BALL_RADIUS_MAX = 16;
-let ballRadiusSetting = GAME_SETTINGS_DEFAULTS.ballRadius;
-
-// Level Management state and hotspots
-type LevelManagementHotspot = {
-  kind: 'back' | 'delete' | 'levelItem';
-  x: number; y: number; w: number; h: number;
-  levelId?: string;
-};
-
-let levelManagementHotspots: LevelManagementHotspot[] = [];
-let levelManagementState = {
-  selectedLevelIndex: -1,
-  scrollOffset: 0,
-  levels: [] as Array<{ id: string; title: string; author: string; authorId?: string; lastModified: number; data: any }>
-};
-let leaderboardsAdminHoverIndex: number | null = null;
-let leaderboardsAdminHoverAction: string | null = null;
-
-type LeaderboardKind = 'levels' | 'courses';
-
-const LEADERBOARD_ITEM_HEIGHT = 50;
-const LEADERBOARD_ITEM_GAP = 4;
-const LEADERBOARD_RETENTION_STEP = 30; // days
-const LEADERBOARD_MAX_STEP = 5;
-
-function getLeaderboardsVisibleCount(): number {
-  return Math.max(1, Math.floor(360 / (LEADERBOARD_ITEM_HEIGHT + LEADERBOARD_ITEM_GAP)));
-}
-
-function clampLeaderboardsScroll(): void {
-  const maxScroll = Math.max(0, leaderboardsAdminState.boards.length - getLeaderboardsVisibleCount());
-  if (leaderboardsAdminState.scrollOffset < 0) leaderboardsAdminState.scrollOffset = 0;
-  if (leaderboardsAdminState.scrollOffset > maxScroll) leaderboardsAdminState.scrollOffset = maxScroll;
-}
-
-function leaderboardKindForTab(tab: LeaderboardTab): LeaderboardKind {
-  return tab === 'levels' ? 'levels' : 'courses';
-}
-
-function getSelectedLeaderboardBoard(): LeaderboardBoard | null {
-  const idx = leaderboardsAdminState.selectedIndex;
-  if (idx < 0 || idx >= leaderboardsAdminState.boards.length) return null;
-  return leaderboardsAdminState.boards[idx];
-}
-
-function markLeaderboardsSettingsDirty(message = 'Settings modified — Save to persist'): void {
-  leaderboardsAdminState.message = message;
-}
-
-function switchLeaderboardsTab(tab: LeaderboardTab): void {
-  if (leaderboardsAdminState.tab === tab && leaderboardsAdminState.loadingBoards) return;
-  leaderboardsAdminState.selectedIndex = -1;
-  leaderboardsAdminState.scrollOffset = 0;
-  leaderboardsAdminState.boards = [];
-  leaderboardsAdminState.tab = tab;
-  leaderboardsAdminState.message = `Loading ${tab === 'levels' ? 'level' : 'course'} leaderboards…`;
-  refreshLeaderboardsAdminBoards(tab);
-}
-
-function setLeaderboardsSelectedIndex(index: number): void {
-  if (index < 0 || index >= leaderboardsAdminState.boards.length) return;
-  leaderboardsAdminState.selectedIndex = index;
-  ensureLeaderboardSelectionVisible();
-  const board = leaderboardsAdminState.boards[index];
-  leaderboardsAdminState.message = `Selected ${board.kind === 'levels' ? 'Level' : 'Course'} board ${board.id}`;
-}
-
-function toggleLeaderboardsResets(): void {
-  leaderboardsSettingsDraft.resetsEnabled = !leaderboardsSettingsDraft.resetsEnabled;
-  markLeaderboardsSettingsDirty();
-}
-
-function toggleLeaderboardsAllowTies(): void {
-  leaderboardsSettingsDraft.allowTies = !leaderboardsSettingsDraft.allowTies;
-  markLeaderboardsSettingsDirty();
-}
-
-function cycleLeaderboardsVisibility(): void {
-  const order: Array<LeaderboardSettings['visibility']> = ['public', 'friends', 'private'];
-  const idx = order.indexOf(leaderboardsSettingsDraft.visibility);
-  const next = order[(idx + 1) % order.length];
-  leaderboardsSettingsDraft.visibility = next;
-  markLeaderboardsSettingsDirty(`Visibility set to ${next}. Save to persist.`);
-}
-
-function adjustLeaderboardsRetentionDays(delta: number): void {
-  const minDays = 0;
-  const maxDays = 1095;
-  const next = Math.max(minDays, Math.min(maxDays, leaderboardsSettingsDraft.retentionDays + delta));
-  if (next === leaderboardsSettingsDraft.retentionDays) return;
-  leaderboardsSettingsDraft.retentionDays = next;
-  markLeaderboardsSettingsDirty(`Retention set to ${next} day${next === 1 ? '' : 's'}. Save to persist.`);
-}
-
-function adjustLeaderboardsMaxEntries(delta: number): void {
-  const minEntries = 5;
-  const maxEntries = 500;
-  const next = Math.max(minEntries, Math.min(maxEntries, leaderboardsSettingsDraft.maxEntriesPerBoard + delta));
-  if (next === leaderboardsSettingsDraft.maxEntriesPerBoard) return;
-  leaderboardsSettingsDraft.maxEntriesPerBoard = next;
-  markLeaderboardsSettingsDirty(`Max entries set to ${next}. Save to persist.`);
-}
-
-function ensureLeaderboardSelectionVisible(): void {
-  if (leaderboardsAdminState.selectedIndex < 0) return;
-  const visibleItems = getLeaderboardsVisibleCount();
-  const minIndex = leaderboardsAdminState.scrollOffset;
-  const maxIndex = leaderboardsAdminState.scrollOffset + visibleItems - 1;
-  if (leaderboardsAdminState.selectedIndex < minIndex) {
-    leaderboardsAdminState.scrollOffset = leaderboardsAdminState.selectedIndex;
-  } else if (leaderboardsAdminState.selectedIndex > maxIndex) {
-    leaderboardsAdminState.scrollOffset = leaderboardsAdminState.selectedIndex - visibleItems + 1;
-  }
-  clampLeaderboardsScroll();
-}
-
-async function refreshLeaderboardsAdminBoards(tab: LeaderboardTab = leaderboardsAdminState.tab): Promise<void> {
-  if (!firebaseReady) {
-    showUiToast('Firebase services are not ready yet.');
-    leaderboardsAdminState.message = 'Firebase not ready.';
-    return;
-  }
-  const token = Symbol('leaderboardsBoards');
-  leaderboardsAdminBoardsToken = token;
-  leaderboardsAdminState.loadingBoards = true;
-  leaderboardsAdminState.tab = tab;
-  const previousSelectedId = getSelectedLeaderboardBoard()?.id ?? null;
-  try {
-    const kind = leaderboardKindForTab(tab);
-    const boards = await firebaseLeaderboardStore.listBoards(kind);
-    if (leaderboardsAdminBoardsToken !== token) return;
-    boards.sort((a, b) => (b.lastUpdated ?? 0) - (a.lastUpdated ?? 0));
-    leaderboardsAdminState.boards = boards;
-    let nextIndex = -1;
-    if (previousSelectedId) {
-      nextIndex = boards.findIndex(board => board.id === previousSelectedId);
-    }
-    if (nextIndex < 0 && boards.length > 0) {
-      nextIndex = 0;
-    }
-    leaderboardsAdminState.selectedIndex = nextIndex;
-    leaderboardsAdminState.scrollOffset = 0;
-    clampLeaderboardsScroll();
-    ensureLeaderboardSelectionVisible();
-    const count = boards.length;
-    leaderboardsAdminState.message = count > 0 ? `${count} leaderboard${count === 1 ? '' : 's'} loaded.` : 'No leaderboards found for this tab.';
-  } catch (error) {
-    if (leaderboardsAdminBoardsToken !== token) return;
-    console.error('Failed to load leaderboards list', error);
-    leaderboardsAdminState.message = 'Failed to load leaderboards.';
-    showUiToast('Failed to load leaderboards.');
-  } finally {
-    if (leaderboardsAdminBoardsToken === token) {
-      leaderboardsAdminState.loadingBoards = false;
-    }
-  }
-}
-
-async function refreshLeaderboardsAdminSettings(): Promise<void> {
-  if (!firebaseReady) return;
-  const token = Symbol('leaderboardsSettings');
-  leaderboardsAdminSettingsToken = token;
-  leaderboardsAdminState.loadingSettings = true;
-  try {
-    const settings = await firebaseLeaderboardStore.getSettings();
-    if (leaderboardsAdminSettingsToken !== token) return;
-    leaderboardsSettingsDraft = { ...settings };
-    leaderboardsAdminState.message = 'Leaderboard settings loaded.';
-  } catch (error) {
-    if (leaderboardsAdminSettingsToken !== token) return;
-    console.error('Failed to load leaderboard settings', error);
-    leaderboardsAdminState.message = 'Failed to load settings.';
-    showUiToast('Failed to load leaderboard settings.');
-  } finally {
-    if (leaderboardsAdminSettingsToken === token) {
-      leaderboardsAdminState.loadingSettings = false;
-    }
-  }
-}
-
-function openLeaderboardsAdminPanel(): void {
-  if (!firebaseReady) {
-    showUiToast('Firebase services are not ready yet.');
-    return;
-  }
-  leaderboardsAdminState = {
-    tab: 'levels',
-    boards: [],
-    selectedIndex: -1,
-    scrollOffset: 0,
-    loadingBoards: false,
-    loadingSettings: false,
-    savingSettings: false,
-    message: 'Loading leaderboards…'
-  };
-  leaderboardsSettingsDraft = {
-    resetsEnabled: true,
-    retentionDays: 365,
-    visibility: 'public',
-    allowTies: false,
-    maxEntriesPerBoard: 100,
-    lastModified: 0
-  };
-  leaderboardsAdminHoverIndex = null;
-  leaderboardsAdminHoverAction = null;
-  gameState = 'leaderboardsAdmin';
-  refreshLeaderboardsAdminSettings();
-  refreshLeaderboardsAdminBoards('levels');
-}
-
-async function saveLeaderboardsSettings(): Promise<void> {
-  if (!firebaseReady) return;
-  leaderboardsAdminState.savingSettings = true;
-  leaderboardsAdminState.message = 'Saving settings…';
-  try {
-    await firebaseLeaderboardStore.saveSettings({ ...leaderboardsSettingsDraft });
-    leaderboardsAdminState.message = 'Settings saved.';
-    showUiToast('Leaderboard settings saved.');
-    await refreshLeaderboardsAdminSettings();
-  } catch (error) {
-    console.error('Failed to save leaderboard settings', error);
-    leaderboardsAdminState.message = 'Failed to save settings.';
-    showUiToast('Failed to save leaderboard settings.');
-  } finally {
-    leaderboardsAdminState.savingSettings = false;
-  }
-}
-
-async function reloadLeaderboardsSettings(): Promise<void> {
-  if (!firebaseReady) return;
-  leaderboardsAdminState.message = 'Reloading settings…';
-  await refreshLeaderboardsAdminSettings();
-}
-
-async function resetLeaderboardBoard(board: LeaderboardBoard): Promise<void> {
-  if (!firebaseReady) return;
-  const confirmed = await showUiConfirm(`Reset all entries for "${board.id}"? This cannot be undone.`, 'Reset Leaderboard');
-  if (!confirmed) return;
-  leaderboardsAdminState.message = `Resetting leaderboard ${board.id}…`;
-  try {
-    await firebaseLeaderboardStore.resetBoard(board.kind, board.id);
-    showUiToast(`Reset leaderboard ${board.id}`);
-  } catch (error) {
-    console.error('Failed to reset leaderboard', error);
-    leaderboardsAdminState.message = 'Failed to reset leaderboard.';
-    showUiToast('Failed to reset leaderboard.');
-    return;
-  }
-  await refreshLeaderboardsAdminBoards();
-}
-
-async function pruneLeaderboardBoard(board: LeaderboardBoard): Promise<void> {
-  if (!firebaseReady) return;
-  leaderboardsAdminState.message = `Pruning leaderboard ${board.id}…`;
-  try {
-    await firebaseLeaderboardStore.pruneBoardBySettings(board.kind, board.id);
-    showUiToast(`Pruned leaderboard ${board.id} to top ${leaderboardsSettingsDraft.maxEntriesPerBoard}.`);
-  } catch (error) {
-    console.error('Failed to prune leaderboard', error);
-    leaderboardsAdminState.message = 'Failed to prune leaderboard.';
-    showUiToast('Failed to prune leaderboard.');
-    return;
-  }
-  await refreshLeaderboardsAdminBoards();
-}
-
-async function applyRetentionToLeaderboard(board: LeaderboardBoard): Promise<void> {
-  if (!firebaseReady) return;
-  leaderboardsAdminState.message = `Applying retention policy to ${board.id}…`;
-  try {
-    const removed = await firebaseLeaderboardStore.applyRetentionPolicy(board.kind, board.id);
-    if (removed > 0) {
-      showUiToast(`Removed ${removed} expired entr${removed === 1 ? 'y' : 'ies'} from ${board.id}.`);
-    } else {
-      showUiToast('No expired entries to remove.');
-    }
-  } catch (error) {
-    console.error('Failed to apply retention policy', error);
-    leaderboardsAdminState.message = 'Failed to apply retention policy.';
-    showUiToast('Failed to apply retention policy.');
-    return;
-  }
-  await refreshLeaderboardsAdminBoards();
-}
 
 function clampToFairway(x: number, y: number): { x: number; y: number } {
   const fairX = COURSE_MARGIN;
@@ -2320,6 +1677,13 @@ const COLORS = {
   sandFill: '#d4b36a',
   sandStroke: '#a98545'
 } as const;
+
+// Initialize level thumbnail module with color palette and firebase accessors
+initThumbnails({
+  colors: COLORS,
+  getFirebaseReady: () => firebaseReady,
+  getFirebaseManager: () => firebaseManager,
+});
 const COURSE_MARGIN = 40; // inset for fairway rect
 const HUD_HEIGHT = 32;
 let physicsSlopeAccel = 720; // tuned base acceleration applied by hills (px/s^2)
@@ -2343,99 +1707,60 @@ const ball = {
   moving: false,
 };
 
-// User profile (minimal local profile)
-type UserRole = 'admin' | 'user';
-type UserProfile = { name: string; role: UserRole; id?: string };
-let userProfile: UserProfile = { name: '', role: 'user' };
-let isEditingUserName = false;
 
-// Per-user score tracking
-type UserScores = {
-  [userId: string]: {
-    [levelPath: string]: {
-      bestScore: number;
-      attempts: number;
-      lastPlayed: string;
-    };
-  };
-};
-let userScores: UserScores = {};
+// Initialize User Identity module with dependencies
+initUserIdentity({
+  getCurrentUserId,
+  getFirebaseReady: () => firebaseReady,
+  getFirebaseManager: () => firebaseManager,
+  getSingleLevelMode: () => singleLevelMode,
+  getCurrentLevelPath: () => currentLevelPath || '',
+  setBestScoreForCurrentLevel: (v) => { bestScoreForCurrentLevel = v; },
+});
 
-function getUserId(): string {
-  try {
-    return getCurrentUserId();
-  } catch {
-    // Auth not yet initialized — fall back to cached profile id if available
-    if (userProfile.id) return userProfile.id;
-    throw new Error('getUserId: Firebase Auth not initialized and no cached id');
-  }
-}
+// Initialize Level Adapter module with dependencies
+initLevelAdapter({
+  getFirebaseReady: () => firebaseReady,
+  getFirebaseManager: () => firebaseManager,
+  isDevBuild,
+});
 
-function loadUserProfile(): void {
-  // Load from localStorage for session persistence
-  const stored = localStorage.getItem('userProfile');
-  if (stored) {
-    try {
-      const parsed = JSON.parse(stored);
-      if (parsed.id) userProfile.id = parsed.id;
-      if (parsed.name) userProfile.name = parsed.name;
-      if (parsed.role) userProfile.role = parsed.role;
-    } catch (error) {
-      console.warn('Failed to load user profile from localStorage:', error);
-    }
-  }
-}
-
-function saveUserProfile(): void {
-  // Save to localStorage for session persistence
-  try {
-    localStorage.setItem('userProfile', JSON.stringify({
-      id: userProfile.id,
-      name: userProfile.name,
-      role: userProfile.role
-    }));
-  } catch (error) {
-    console.warn('Failed to save user profile to localStorage:', error);
-  }
-}
-
-function loadUserScores(): void {
-  // Scores loading now handled by Firebase
-}
-
-function saveUserScores(): void {
-  // Scores saving now handled by Firebase
-}
-
-async function recordScore(levelPath: string, score: number): Promise<void> {
-  const userId = getUserId();
-  if (!userId || !firebaseReady) return;
-  
-  try {
-    await firebaseManager.scores.saveScore(userId, levelPath, score);
-    // Refresh best score after saving (only relevant in course mode)
-    if (!singleLevelMode && currentLevelPath === levelPath) {
-      try {
-        bestScoreForCurrentLevel = await getBestScore(levelPath);
-      } catch {}
-    }
-  } catch (error) {
-    console.error('Failed to record score:', error);
-  }
-}
-
-async function getBestScore(levelPath: string): Promise<number | null> {
-  const userId = getUserId();
-  if (!userId || !firebaseReady) return null;
-  
-  try {
-    return await firebaseManager.scores.getBestScore(userId, levelPath);
-  } catch (error) {
-    console.error('Failed to get best score:', error);
-    return null;
-  }
-}
-
+// Initialize Summary Screen module with dependencies
+initSummaryScreen({
+  getWIDTH: () => WIDTH,
+  getHEIGHT: () => HEIGHT,
+  getUserProfile: () => getUserProfile(),
+  drawLeaderboardPanel,
+  getCourseInfo: () => courseInfo,
+  getCourseScores: () => courseScores,
+  getCoursePars: () => coursePars,
+  getCourseTimes: () => courseTimes,
+  getCurrentLevelIndex: () => currentLevelIndex,
+  getStrokes: () => strokes,
+  getLevelPaths: () => levelPaths,
+  getActiveCourseId: () => activeCourseId,
+  getCourseLeaderboard: () => ({ courseId: courseLeaderboardCourseId, rows: courseLeaderboardRows, loading: courseLeaderboardLoading }),
+  getLevelLeaderboard: () => ({ boardId: levelLeaderboardBoardId, rows: levelLeaderboardRows, loading: levelLeaderboardLoading }),
+  getLevelBoardIds: () => levelBoardIds,
+  getSingleLevelMode: () => singleLevelMode,
+  getCurrentLevelPath: () => currentLevelPath || '',
+  setGameState: (s) => { gameState = s as GameState; },
+  setPaused: (v) => { paused = v; },
+  setIsAiming: (v) => { isAiming = v; },
+  setBallVelocity: (vx, vy) => { ball.vx = vx; ball.vy = vy; },
+  setBallMoving: (v) => { ball.moving = v; },
+  setTransitioning: (v) => { transitioning = v; },
+  setCourseStartMs: (v) => { courseStartMs = v; },
+  setFreshStart: (v) => { freshStart = v; },
+  resetCourseArrays: () => { courseScores = []; courseTimes = []; coursePars = []; },
+  setCurrentLevelIndex: (v) => { currentLevelIndex = v; },
+  preloadLevelByIndex,
+  loadLevelByIndex,
+  loadLevel,
+  setHoleRecorded: (v) => { holeRecorded = v; },
+  clearSummaryTimer: () => { if (summaryTimer !== null) { clearTimeout(summaryTimer); summaryTimer = null; } },
+  setSingleLevelMode: (v) => { singleLevelMode = v; },
+});
 // User profile and scores now loaded through Firebase during initialization
 // Initialize Firebase services (async); fall back gracefully if it fails
 let firebaseReady = false;
@@ -2443,7 +1768,7 @@ let firebaseReady = false;
   try {
     // Initialize Firebase Anonymous Auth first — establishes the stable UID
     const uid = await initAuth();
-    userProfile.id = uid;
+    getUserProfile().id = uid;
     saveUserProfile();
 
     await firebaseManager.init();
@@ -2457,91 +1782,30 @@ let firebaseReady = false;
         physicsFrictionK = typeof gs.frictionK === 'number' ? gs.frictionK : physicsFrictionK;
         physicsSandMultiplier = typeof gs.sandMultiplier === 'number' ? gs.sandMultiplier : physicsSandMultiplier;
         // Seed local UI state for heuristics
-        gameSettingsState.baselineShotPx = typeof gs.baselineShotPx === 'number' ? gs.baselineShotPx : gameSettingsState.baselineShotPx;
-        gameSettingsState.turnPenaltyPerTurn = typeof gs.turnPenaltyPerTurn === 'number' ? gs.turnPenaltyPerTurn : gameSettingsState.turnPenaltyPerTurn;
-        gameSettingsState.hillBump = typeof gs.hillBump === 'number' ? gs.hillBump : gameSettingsState.hillBump;
-        gameSettingsState.bankWeight = typeof gs.bankWeight === 'number' ? gs.bankWeight : gameSettingsState.bankWeight;
-        const radius = typeof gs.ballRadius === 'number' ? Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gs.ballRadius)) : gameSettingsState.ballRadius;
-        gameSettingsState.ballRadius = radius;
-        ballRadiusSetting = radius;
+        getGameSettingsState().baselineShotPx = typeof gs.baselineShotPx === 'number' ? gs.baselineShotPx : getGameSettingsState().baselineShotPx;
+        getGameSettingsState().turnPenaltyPerTurn = typeof gs.turnPenaltyPerTurn === 'number' ? gs.turnPenaltyPerTurn : getGameSettingsState().turnPenaltyPerTurn;
+        getGameSettingsState().hillBump = typeof gs.hillBump === 'number' ? gs.hillBump : getGameSettingsState().hillBump;
+        getGameSettingsState().bankWeight = typeof gs.bankWeight === 'number' ? gs.bankWeight : getGameSettingsState().bankWeight;
+        const radius = typeof gs.ballRadius === 'number' ? Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gs.ballRadius)) : getGameSettingsState().ballRadius;
+        getGameSettingsState().ballRadius = radius;
+        setBallRadiusSetting(radius);
         ball.r = radius;
       } else {
-        ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gameSettingsState.ballRadius));
-        gameSettingsState.ballRadius = ballRadiusSetting;
-        ball.r = ballRadiusSetting;
+        setBallRadiusSetting(Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, getGameSettingsState().ballRadius)));
+        getGameSettingsState().ballRadius = getBallRadiusSetting();
+        ball.r = getBallRadiusSetting();
       }
     } catch (e) {
       console.warn('Failed to load global game settings; using defaults', e);
     }
-    ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, ballRadiusSetting));
-    gameSettingsState.ballRadius = ballRadiusSetting;
-    ball.r = ballRadiusSetting;
+    setBallRadiusSetting(Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, getBallRadiusSetting())));
+    getGameSettingsState().ballRadius = getBallRadiusSetting();
+    ball.r = getBallRadiusSetting();
   } catch (e) {
     console.error('Failed to initialize Firebase services', e);
   }
 })();
 
-// Helper: is the typed name blocked due to a disabled user record?
-function isNameDisabled(name: string): boolean {
-  const n = (name || '').trim();
-  if (!n) return false;
-  try {
-    if (firebaseReady) {
-      const all = firebaseManager.users.getAll();
-      const match = all.find((u: any) => (u.name || '').toLowerCase() === n.toLowerCase());
-      return !!(match && match.enabled === false);
-    } else {
-      const raw = localStorage.getItem('vp.users');
-      if (raw) {
-        const doc = JSON.parse(raw);
-        const arr = Array.isArray(doc?.users) ? doc.users : [];
-        const match = arr.find((u: any) => (u?.name || '').toLowerCase() === n.toLowerCase());
-        if (match && typeof match.enabled === 'boolean') return match.enabled === false;
-      }
-    }
-  } catch {}
-  return false;
-}
-
-function isStartEnabled(): boolean {
-  const n = (userProfile.name || '').trim();
-  if (!n) return false;
-  if (isNameDisabled(n)) return false;
-  return true;
-}
-
-type Wall = { x: number; y: number; w: number; h: number };
-type Rect = { x: number; y: number; w: number; h: number };
-type Circle = { x: number; y: number; r: number };
-type Poly = { points: number[] };
-type OneWayOrientation = 'N' | 'E' | 'S' | 'W';
-type OneWayWall = Wall & { orientation: OneWayOrientation };
-type Decoration = { x: number; y: number; w: number; h: number; kind: 'flowers' };
-type Slope = { x: number; y: number; w: number; h: number; dir: 'N'|'S'|'E'|'W'|'NE'|'NW'|'SE'|'SW'; strength?: number; falloff?: number };
-type Level = {
-  canvas: { width: number; height: number };
-  course: { index: number; total: number; title?: string };
-  par: number;
-  tee: { x: number; y: number };
-  cup: { x: number; y: number; r: number };
-  walls: Wall[];
-  oneWayWalls?: OneWayWall[];
-  sand?: Rect[];
-  sandPoly?: Poly[];
-  water?: Rect[];
-  waterPoly?: Poly[];
-  bridges?: Rect[];
-  posts?: Circle[];
-  wallsPoly?: Poly[];
-  decorations?: Decoration[];
-  hills?: Slope[];
-  meta?: {
-    authorId?: string;
-    authorName?: string;
-    created?: string;
-    modified?: string;
-  };
-};
 const hole = { x: WIDTH * 0.75, y: HEIGHT * 0.4, r: 12 };
 let walls: Wall[] = [];
 let sands: Rect[] = [];
@@ -2864,16 +2128,6 @@ let hoverOptionsUsers = false; // admin-only users button
 let usersSearchActive = false;
 
 // User Levels state
-interface UserLevelEntry {
-  name: string;
-  id?: string;
-  author: string;
-  data: any;
-  source: 'filesystem' | 'localStorage' | 'bundled' | 'firebase';
-  path?: string;
-  lastModified?: number;
-  thumbnailImage?: HTMLImageElement;
-}
 let userLevelsList: UserLevelEntry[] = [];
 let filteredUserLevelsList: UserLevelEntry[] = [];
 let selectedUserLevelIndex = 0;
@@ -2885,7 +2139,7 @@ let levelFilterSource = 'all'; // 'all', 'bundled', 'filesystem', 'localStorage'
 // Load user levels list from Firebase
 async function loadUserLevelsList(): Promise<void> {
   try {
-    const username = userProfile?.name || 'DefaultUser';
+    const username = getUserProfile()?.name || 'DefaultUser';
     
     // Load from Firebase instead of filesystem/localStorage
     if (firebaseReady) {
@@ -2972,170 +2226,6 @@ function applyLevelFilters(): void {
   }
 }
 
-// Generate a thumbnail for a level
-function generateLevelThumbnail(levelData: any, width: number = 120, height: number = 80): string {
-  // Create an off-screen canvas for thumbnail generation
-  const thumbCanvas = document.createElement('canvas');
-  thumbCanvas.width = width;
-  thumbCanvas.height = height;
-  const thumbCtx = thumbCanvas.getContext('2d')!;
-  
-  // Parse level data
-  const fairway = levelData.fairway || { x: 0, y: 0, w: 800, h: 600 };
-  const tee = levelData.tee || { x: 100, y: 300, r: 15 };
-  const hole = levelData.hole || { x: 700, y: 300, r: 12 };
-  const walls = levelData.walls || [];
-  const wallsPoly = levelData.wallsPoly || [];
-  const water = levelData.water || [];
-  const waterPoly = levelData.waterPoly || [];
-  const sand = levelData.sand || [];
-  const sandPoly = levelData.sandPoly || [];
-  const hills = levelData.hills || [];
-  const bridges = levelData.bridges || [];
-  const posts = levelData.posts || [];
-  const decorations = levelData.decorations || [];
-  
-  // Calculate scale to fit the fairway in the thumbnail
-  const scaleX = width / fairway.w;
-  const scaleY = height / fairway.h;
-  const scale = Math.min(scaleX, scaleY) * 0.9; // Leave some padding
-  
-  // Center the level in the thumbnail
-  const offsetX = (width - fairway.w * scale) / 2 - fairway.x * scale;
-  const offsetY = (height - fairway.h * scale) / 2 - fairway.y * scale;
-  
-  thumbCtx.save();
-  thumbCtx.scale(scale, scale);
-  thumbCtx.translate(offsetX / scale, offsetY / scale);
-  
-  // Background
-  thumbCtx.fillStyle = COLORS.table;
-  thumbCtx.fillRect(fairway.x - 20, fairway.y - 20, fairway.w + 40, fairway.h + 40);
-  
-  // Fairway
-  thumbCtx.fillStyle = COLORS.fairway;
-  thumbCtx.fillRect(fairway.x, fairway.y, fairway.w, fairway.h);
-  thumbCtx.strokeStyle = COLORS.fairwayLine;
-  thumbCtx.lineWidth = 2;
-  thumbCtx.strokeRect(fairway.x, fairway.y, fairway.w, fairway.h);
-  
-  // Water areas
-  for (const w of water) {
-    thumbCtx.fillStyle = COLORS.waterFill;
-    thumbCtx.fillRect(w.x, w.y, w.w, w.h);
-  }
-  for (const pw of waterPoly) {
-    if (pw.points && pw.points.length >= 6) {
-      thumbCtx.fillStyle = COLORS.waterFill;
-      thumbCtx.beginPath();
-      thumbCtx.moveTo(pw.points[0], pw.points[1]);
-      for (let i = 2; i < pw.points.length; i += 2) {
-        thumbCtx.lineTo(pw.points[i], pw.points[i + 1]);
-      }
-      thumbCtx.closePath();
-      thumbCtx.fill();
-    }
-  }
-  
-  // Sand areas
-  for (const s of sand) {
-    thumbCtx.fillStyle = COLORS.sandFill;
-    thumbCtx.fillRect(s.x, s.y, s.w, s.h);
-  }
-  for (const ps of sandPoly) {
-    if (ps.points && ps.points.length >= 6) {
-      thumbCtx.fillStyle = COLORS.sandFill;
-      thumbCtx.beginPath();
-      thumbCtx.moveTo(ps.points[0], ps.points[1]);
-      for (let i = 2; i < ps.points.length; i += 2) {
-        thumbCtx.lineTo(ps.points[i], ps.points[i + 1]);
-      }
-      thumbCtx.closePath();
-      thumbCtx.fill();
-    }
-  }
-  
-  // Hills (simplified)
-  for (const h of hills) {
-    thumbCtx.fillStyle = 'rgba(255,255,255,0.1)';
-    thumbCtx.fillRect(h.x, h.y, h.w, h.h);
-  }
-  
-  // Bridges
-  for (const b of bridges) {
-    thumbCtx.fillStyle = COLORS.fairway;
-    thumbCtx.fillRect(b.x, b.y, b.w, b.h);
-  }
-  
-  // Walls
-  for (const w of walls) {
-    thumbCtx.fillStyle = COLORS.wallFill;
-    thumbCtx.fillRect(w.x, w.y, w.w, w.h);
-  }
-  for (const pw of wallsPoly) {
-    if (pw.points && pw.points.length >= 6) {
-      thumbCtx.fillStyle = COLORS.wallFill;
-      thumbCtx.beginPath();
-      thumbCtx.moveTo(pw.points[0], pw.points[1]);
-      for (let i = 2; i < pw.points.length; i += 2) {
-        thumbCtx.lineTo(pw.points[i], pw.points[i + 1]);
-      }
-      thumbCtx.closePath();
-      thumbCtx.fill();
-    }
-  }
-  
-  // Posts
-  for (const p of posts) {
-    thumbCtx.fillStyle = COLORS.wallFill;
-    thumbCtx.beginPath();
-    thumbCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-    thumbCtx.fill();
-  }
-  
-  // Tee (start position)
-  thumbCtx.fillStyle = '#90EE90';
-  thumbCtx.beginPath();
-  thumbCtx.arc(tee.x, tee.y, tee.r, 0, Math.PI * 2);
-  thumbCtx.fill();
-  
-  // Hole (cup)
-  thumbCtx.fillStyle = COLORS.holeFill;
-  thumbCtx.beginPath();
-  thumbCtx.arc(hole.x, hole.y, hole.r, 0, Math.PI * 2);
-  thumbCtx.fill();
-  thumbCtx.strokeStyle = COLORS.holeRim;
-  thumbCtx.lineWidth = 1;
-  thumbCtx.stroke();
-  
-  thumbCtx.restore();
-  
-  return thumbCanvas.toDataURL();
-}
-
-// Cache for level thumbnails
-const levelThumbnailCache = new Map<string, string>();
-// Cache specifically for Load Levels overlay (by id)
-const loadLevelThumbCache = new Map<string, string>();
-const loadLevelImageCache = new Map<string, HTMLImageElement>();
-
-// Get or generate thumbnail for a level
-function getLevelThumbnail(level: UserLevelEntry): string {
-  const cacheKey = `${level.source}-${level.name}-${level.author}`;
-  
-  if (levelThumbnailCache.has(cacheKey)) {
-    return levelThumbnailCache.get(cacheKey)!;
-  }
-  
-  try {
-    const thumbnail = generateLevelThumbnail(level.data);
-    levelThumbnailCache.set(cacheKey, thumbnail);
-    return thumbnail;
-  } catch (error) {
-    console.warn('Failed to generate thumbnail for level:', level.name, error);
-    return ''; // Return empty string if thumbnail generation fails
-  }
-}
 
 // Play a user level
 async function playUserLevel(level: UserLevelEntry): Promise<void> {
@@ -3154,7 +2244,7 @@ async function playUserLevel(level: UserLevelEntry): Promise<void> {
     courseStartMs = null;
     holeStartMs = null;
     activeCourseId = null;
-    summaryOrigin = 'userLevels';
+    setSummaryOrigin('userLevels');
 
     // Load level data directly
     await loadLevelFromData(levelData);
@@ -3166,8 +2256,8 @@ async function playUserLevel(level: UserLevelEntry): Promise<void> {
 
 // Edit a user level (if owner/admin)
 async function editUserLevel(level: UserLevelEntry): Promise<void> {
-  const isOwner = (level.author || '').toLowerCase() === (userProfile?.name || '').toLowerCase();
-  const isAdmin = userProfile?.role === 'admin';
+  const isOwner = (level.author || '').toLowerCase() === (getUserProfile()?.name || '').toLowerCase();
+  const isAdmin = getUserProfile()?.role === 'admin';
   
   if (!isOwner && !isAdmin) {
     showUiToast('You can only edit your own levels');
@@ -3223,7 +2313,7 @@ async function duplicateUserLevel(level: UserLevelEntry): Promise<void> {
     // Update metadata for the new level
     if (!duplicatedLevel.meta) duplicatedLevel.meta = {};
     duplicatedLevel.meta.title = trimmedName;
-    duplicatedLevel.meta.authorName = userProfile?.name || 'DefaultUser';
+    duplicatedLevel.meta.authorName = getUserProfile()?.name || 'DefaultUser';
     duplicatedLevel.meta.authorId = getUserId();
     duplicatedLevel.meta.lastModified = Date.now();
     
@@ -3257,8 +2347,8 @@ async function duplicateUserLevel(level: UserLevelEntry): Promise<void> {
 
 // Delete a user level (if owner/admin)
 async function deleteUserLevel(level: UserLevelEntry): Promise<void> {
-  const isOwner = (level.author || '').toLowerCase() === (userProfile?.name || '').toLowerCase();
-  const isAdmin = userProfile?.role === 'admin';
+  const isOwner = (level.author || '').toLowerCase() === (getUserProfile()?.name || '').toLowerCase();
+  const isAdmin = getUserProfile()?.role === 'admin';
   
   if (!isOwner && !isAdmin) {
     showUiToast('You can only delete your own levels');
@@ -3585,305 +2675,6 @@ const CLICK_SWALLOW_MS = 180; // shorten delay for snappier feel
 
 let previousGameState: GameState = 'menu';
 
-type SummaryMode = 'course' | 'level';
-let summaryMode: SummaryMode = 'course';
-let summaryOrigin: 'courseSelect' | 'userLevels' | null = null;
-type SummaryHotspot = { action: 'restart' | 'mainMenu' | 'backToUserLevels' | 'backToCourseSelect'; x: number; y: number; w: number; h: number };
-let summaryHotspots: SummaryHotspot[] = [];
-let summaryFocusIndex = 0;
-let summaryScrollOffset = 0;
-const SUMMARY_ROW_HEIGHT = 22;
-const SUMMARY_ROWS_PADDING_TOP = 12;
-const SUMMARY_TOTAL_BLOCK_HEIGHT = 60;
-
-function resetSummaryHotspots(): void {
-  summaryHotspots = [];
-  summaryFocusIndex = 0;
-  summaryScrollOffset = 0;
-}
-
-function getSummaryLayout(): {
-  panelX: number;
-  panelY: number;
-  panelW: number;
-  panelH: number;
-  contentX: number;
-  contentY: number;
-  contentW: number;
-  contentH: number;
-} {
-  const panelW = Math.min(780, WIDTH - 80);
-  const panelH = Math.min(540, HEIGHT - 120);
-  const panelX = Math.floor((WIDTH - panelW) / 2);
-  const panelY = Math.floor((HEIGHT - panelH) / 2);
-  const contentX = panelX + 24;
-  const contentY = panelY + 130;
-  const contentW = Math.floor(panelW * 0.55);
-  const contentH = panelH - 220;
-  return { panelX, panelY, panelW, panelH, contentX, contentY, contentW, contentH };
-}
-
-function getCourseSummaryScrollMetrics(contentHeight: number): { viewportHeight: number; maxScroll: number } {
-  const viewportHeight = Math.max(0, contentHeight - SUMMARY_TOTAL_BLOCK_HEIGHT - SUMMARY_ROWS_PADDING_TOP);
-  const totalRowHeight = levelPaths.length * SUMMARY_ROW_HEIGHT;
-  const maxScroll = Math.max(0, totalRowHeight - viewportHeight);
-  return { viewportHeight, maxScroll };
-}
-
-function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
-  ctx.fillStyle = 'rgba(8, 12, 18, 0.88)';
-  ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
-  const layout = getSummaryLayout();
-  let { panelX, panelY, panelW, panelH, contentX, contentY, contentW, contentH } = layout;
-
-  ctx.fillStyle = 'rgba(20, 30, 40, 0.95)';
-  ctx.fillRect(panelX, panelY, panelW, panelH);
-  ctx.strokeStyle = 'rgba(100, 150, 200, 0.55)';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(panelX + 0.5, panelY + 0.5, panelW - 1, panelH - 1);
-
-  const title = summaryMode === 'course' ? 'Course Summary' : 'Level Summary';
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.font = '28px system-ui, sans-serif';
-  ctx.fillText(title, panelX + panelW / 2, panelY + 18);
-
-  const username = (userProfile?.name || 'Player').trim() || 'Player';
-  ctx.textAlign = 'left';
-  ctx.font = '16px system-ui, sans-serif';
-  ctx.fillStyle = '#cfd2cf';
-  let metaY = panelY + 62;
-  let metaBottom = metaY;
-  const metaX = panelX + 28;
-  ctx.fillText(`Player: ${username}`, metaX, metaY);
-  metaY += 20;
-  if (summaryMode === 'course') {
-    const elapsed = courseTimes.reduce((sum, t) => sum + (typeof t === 'number' ? t : 0), 0);
-    const durationText = elapsed > 0 ? `${Math.floor(elapsed / 60000)}m ${(Math.floor(elapsed / 1000) % 60).toString().padStart(2, '0')}s` : '—';
-    ctx.fillText(`Course: ${courseInfo.title || 'Untitled Course'}`, metaX, metaY);
-    metaY += 20;
-    ctx.fillText(`Total Time: ${durationText}`, metaX, metaY);
-    metaY += 20;
-    metaBottom = metaY;
-  } else {
-    ctx.fillText(`Level: ${courseInfo.title || 'User Level'}`, metaX, metaY);
-    metaY += 20;
-    const s = courseScores[currentLevelIndex] ?? strokes;
-    ctx.fillText(`Strokes: ${s}`, metaX, metaY);
-    metaY += 20;
-    const parValue = coursePars[currentLevelIndex] ?? courseInfo.par;
-    ctx.fillText(`Par: ${parValue ?? '—'}`, metaX, metaY);
-    metaY += 20;
-    metaBottom = metaY;
-  }
-
-  const desiredContentTop = metaBottom + 8;
-  if (contentY < desiredContentTop) {
-    const shift = desiredContentTop - contentY;
-    contentY += shift;
-    contentH = Math.max(0, contentH - shift);
-  }
-
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-  ctx.fillRect(contentX, contentY, contentW, contentH);
-  ctx.strokeStyle = 'rgba(100, 150, 200, 0.35)';
-  ctx.strokeRect(contentX + 0.5, contentY + 0.5, contentW - 1, contentH - 1);
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(contentX, contentY, contentW, contentH);
-  ctx.clip();
-
-  if (summaryMode === 'course') {
-    ctx.font = '16px system-ui, sans-serif';
-    const { viewportHeight, maxScroll } = getCourseSummaryScrollMetrics(contentH);
-    if (summaryScrollOffset > maxScroll) summaryScrollOffset = maxScroll;
-    const rowsViewportTop = contentY + SUMMARY_ROWS_PADDING_TOP;
-    const rowsViewportBottom = rowsViewportTop + viewportHeight;
-    let rowY = rowsViewportTop - summaryScrollOffset;
-    for (let i = 0; i < levelPaths.length; i++) {
-      const s = courseScores[i] ?? 0;
-      const p = coursePars[i] ?? 0;
-      const d = s - p;
-      const deltaText = d === 0 ? 'E' : (d > 0 ? `+${d}` : `${d}`);
-      const color = d === 0 ? '#ffffff' : (d > 0 ? '#ff9a9a' : '#9aff9a');
-      if (rowY <= rowsViewportBottom) {
-        ctx.fillStyle = color;
-        ctx.fillText(`Hole ${i + 1}`, contentX + 16, rowY);
-        ctx.fillStyle = '#cfd2cf';
-        ctx.fillText(`Par ${p}`, contentX + 110, rowY);
-        ctx.fillText(`Strokes ${s}`, contentX + 194, rowY);
-        ctx.fillStyle = color;
-        ctx.fillText(deltaText, contentX + 320, rowY);
-      }
-      rowY += SUMMARY_ROW_HEIGHT;
-      if (rowY > rowsViewportBottom + SUMMARY_ROW_HEIGHT) {
-        break;
-      }
-    }
-
-    const total = courseScores.reduce((a, b) => a + (b ?? 0), 0);
-    const parTotal = coursePars.reduce((a, b) => a + (b ?? 0), 0);
-    const totalDelta = total - parTotal;
-    const totalDeltaText = totalDelta === 0 ? 'E' : (totalDelta > 0 ? `+${totalDelta}` : `${totalDelta}`);
-    const totalColor = totalDelta === 0 ? '#ffffff' : (totalDelta > 0 ? '#ff9a9a' : '#9aff9a');
-    ctx.fillStyle = totalColor;
-    ctx.fillText(`Total: ${total} (Par ${parTotal}, ${totalDeltaText})`, contentX + 16, contentY + contentH - 40);
-  } else {
-    summaryScrollOffset = 0;
-    ctx.font = '18px system-ui, sans-serif';
-    const s = courseScores[currentLevelIndex] ?? strokes;
-    const p = coursePars[currentLevelIndex] ?? courseInfo.par;
-    const d = s - p;
-    const deltaText = d === 0 ? 'Even Par' : (d > 0 ? `${d} Over` : `${Math.abs(d)} Under`);
-    const color = d === 0 ? '#ffffff' : (d > 0 ? '#ff9a9a' : '#9aff9a');
-    ctx.fillStyle = color;
-    ctx.fillText(`Final Score: ${s} (Par ${p})`, contentX + 16, contentY + 18);
-    ctx.fillText(deltaText, contentX + 16, contentY + 48);
-    ctx.font = '16px system-ui, sans-serif';
-    ctx.fillStyle = '#cfd2cf';
-    ctx.fillText('Time tracking not yet available for single-level runs.', contentX + 16, contentY + 88);
-  }
-
-  ctx.restore();
-
-  const leaderboardW = panelW - contentW - 48;
-  const leaderboardX = contentX + contentW + 24;
-  const leaderboardY = panelY + 130;
-  const leaderboardTitle = summaryMode === 'course' ? 'Course Leaderboard' : 'Level Leaderboard';
-  const boardId = summaryMode === 'course' ? activeCourseId : (levelBoardIds[currentLevelIndex] || null);
-  const rows = summaryMode === 'course'
-    ? (activeCourseId && courseLeaderboardCourseId === activeCourseId ? courseLeaderboardRows : [])
-    : (boardId && levelLeaderboardBoardId === boardId ? levelLeaderboardRows : []);
-  const loading = summaryMode === 'course'
-    ? (activeCourseId ? (courseLeaderboardCourseId === activeCourseId ? courseLeaderboardLoading : false) : false)
-    : (boardId ? (levelLeaderboardBoardId === boardId ? levelLeaderboardLoading : false) : false);
-
-  drawLeaderboardPanel(ctx, {
-    x: leaderboardX,
-    y: leaderboardY,
-    width: Math.max(280, leaderboardW),
-    title: leaderboardTitle,
-    rows,
-    loading,
-    emptyMessage: 'No entries yet',
-    maxRows: 6
-  });
-
-  renderSummaryButtons(ctx, panelX, panelY, panelW, panelH);
-}
-
-function renderSummaryButtons(ctx: CanvasRenderingContext2D, panelX: number, panelY: number, panelW: number, panelH: number): void {
-  const buttonY = panelY + panelH - 68;
-  const buttons: Array<{ label: string; action: SummaryHotspot['action']; primary?: boolean }> = [];
-
-  buttons.push({ label: 'Restart', action: 'restart', primary: true });
-  if (summaryOrigin === 'userLevels') {
-    buttons.push({ label: 'User Levels', action: 'backToUserLevels' });
-  } else if (summaryOrigin === 'courseSelect' && summaryMode === 'course') {
-    buttons.push({ label: 'Course Select', action: 'backToCourseSelect' });
-  }
-  buttons.push({ label: 'Main Menu', action: 'mainMenu' });
-
-  const buttonGap = 16;
-  const buttonWidth = 150;
-  const totalWidth = buttons.length * buttonWidth + (buttons.length - 1) * buttonGap;
-  let x = Math.floor(panelX + (panelW - totalWidth) / 2);
-
-  summaryHotspots = [];
-
-  buttons.forEach((btn, index) => {
-    const w = buttonWidth;
-    const h = 40;
-    const focused = summaryFocusIndex === index;
-    ctx.fillStyle = btn.primary ? 'rgba(120, 190, 255, 0.25)' : 'rgba(255,255,255,0.08)';
-    if (focused) ctx.fillStyle = 'rgba(120, 190, 255, 0.35)';
-    ctx.fillRect(x, buttonY, w, h);
-    ctx.strokeStyle = btn.primary ? '#7abfff' : '#cfd2cf';
-    ctx.lineWidth = focused ? 2 : 1.5;
-    ctx.strokeRect(x + 0.5, buttonY + 0.5, w - 1, h - 1);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '16px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(btn.label, x + w / 2, buttonY + h / 2 + 0.5);
-    summaryHotspots.push({ action: btn.action, x, y: buttonY, w, h });
-    x += w + buttonGap;
-  });
-
-  if (summaryHotspots.length > 0) {
-    summaryFocusIndex = Math.max(0, Math.min(summaryFocusIndex, summaryHotspots.length - 1));
-  }
-}
-
-function handleSummaryAction(action: SummaryHotspot['action']): void {
-  switch (action) {
-    case 'restart':
-      restartFromSummary();
-      break;
-    case 'mainMenu':
-      goToMainMenuFromSummary();
-      break;
-    case 'backToUserLevels':
-      summaryTimer = null;
-      paused = false;
-      isAiming = false;
-      summaryOrigin = null;
-      gameState = 'userLevels';
-      resetSummaryHotspots();
-      break;
-    case 'backToCourseSelect':
-      summaryTimer = null;
-      paused = false;
-      isAiming = false;
-      summaryOrigin = null;
-      gameState = 'course';
-      resetSummaryHotspots();
-      break;
-    default: {
-      const _exhaustive: never = action;
-      throw new Error(`Unhandled case: ${String(_exhaustive)}`);
-    }
-  }
-}
-
-function restartFromSummary(): void {
-  paused = false;
-  isAiming = false;
-  summaryTimer = null;
-  transitioning = false;
-  courseStartMs = null;
-  freshStart = true;
-  courseScores = [];
-  courseTimes = [];
-  coursePars = [];
-  if (!singleLevelMode) {
-    currentLevelIndex = 0;
-    preloadLevelByIndex(1);
-    loadLevelByIndex(currentLevelIndex).catch(console.error);
-  } else if (currentLevelPath) {
-    loadLevel(currentLevelPath).catch(console.error);
-  }
-  gameState = 'play';
-  resetSummaryHotspots();
-}
-
-function goToMainMenuFromSummary(): void {
-  paused = false;
-  isAiming = false;
-  ball.vx = 0;
-  ball.vy = 0;
-  ball.moving = false;
-  summaryTimer = null;
-  transitioning = false;
-  holeRecorded = true;
-  singleLevelMode = false;
-  summaryOrigin = null;
-  gameState = 'menu';
-  resetSummaryHotspots();
-}
 
 // Hover state trackers for various panels
 let hoverUsersBtnKind: UsersHotspot['kind'] | null = null;
@@ -4015,7 +2806,7 @@ function advanceAfterSunk(): void {
   const isLastHole = courseInfo.index >= courseInfo.total;
   if (summaryTimer !== null) { clearTimeout(summaryTimer); summaryTimer = null; }
   if (isLastHole) {
-    summaryMode = singleLevelMode ? 'level' : 'course';
+    setSummaryMode(singleLevelMode ? 'level' : 'course');
     const totalStrokes = courseScores.reduce((sum, value) => sum + (typeof value === 'number' ? value : 0), 0);
     const totalTimeFromHoles = courseTimes.reduce((sum, value) => sum + (typeof value === 'number' ? value : 0), 0);
     const fallbackCourseTime = courseStartMs != null ? Math.max(0, Date.now() - courseStartMs) : null;
@@ -4056,7 +2847,7 @@ async function startCourseFromFile(courseJsonPath: string): Promise<void> {
       courseLeaderboardRequestToken = null;
       coursePars = [];
       currentLevelIndex = 0;
-      summaryOrigin = 'courseSelect';
+      setSummaryOrigin('courseSelect');
       gameState = 'loading';
       // Ensure first two levels are loaded before switching to play
       await Promise.all([
@@ -4155,7 +2946,7 @@ async function startDevCourseFromFirebase(): Promise<void> {
   coursePars = [];
   currentLevelIndex = 0;
   singleLevelMode = false;
-  summaryOrigin = 'courseSelect';
+  setSummaryOrigin('courseSelect');
   gameState = 'loading';
   await loadLevel(levelPaths[0]);
   gameState = 'play';
@@ -4345,11 +3136,11 @@ canvas.addEventListener('mousedown', (e) => {
     // Username input focus
     const nr = getMainNameRect();
     if (p.x >= nr.x && p.x <= nr.x + nr.w && p.y >= nr.y && p.y <= nr.y + nr.h) {
-      isEditingUserName = true;
+      setIsEditingUserName(true);
       try { (canvas as any).focus({ preventScroll: true }); } catch {}
       return;
     } else {
-      isEditingUserName = false;
+      setIsEditingUserName(false);
     }
     // Start button (disabled unless username non-empty)
     const s = getMainStartRect();
@@ -4365,7 +3156,7 @@ canvas.addEventListener('mousedown', (e) => {
       // On Start: sync active profile with UsersStore (login by name)
       (async () => {
         try {
-          const name = (userProfile.name || '').trim();
+          const name = (getUserProfile().name || '').trim();
           if (!name) { /* nothing to sync */ }
           else if (firebaseReady) {
             await ensureUserSyncedWithFirebase();
@@ -4378,8 +3169,8 @@ canvas.addEventListener('mousedown', (e) => {
                 const arr = Array.isArray(doc?.users) ? doc.users : [];
                 const match = arr.find((u: any) => (u?.name || '').toLowerCase() === name.toLowerCase());
                 if (match && (match.role === 'admin' || match.role === 'user') && typeof match.id === 'string') {
-                  userProfile.role = match.role as any;
-                  userProfile.id = match.id;
+                  getUserProfile().role = match.role as any;
+                  getUserProfile().id = match.id;
                   saveUserProfile();
                 }
               }
@@ -4456,7 +3247,7 @@ canvas.addEventListener('mousedown', (e) => {
               posts,
               polyWalls,
               oneWayWalls,
-              userProfile
+              userProfile: getUserProfile()
             }),
             setGlobalState: (state: any) => {
               if (state.levelCanvas) levelCanvas = state.levelCanvas;
@@ -4477,8 +3268,8 @@ canvas.addEventListener('mousedown', (e) => {
             getUserId,
             exitToMenu: () => { try { levelEditor.reset(); } catch {} gameState = 'menu'; },
             testLevel: testLevelFromEditor,
-            getUserName: () => { const n = (userProfile?.name || '').trim(); return n || getUserId(); },
-            getUserRole: () => userProfile.role
+            getUserName: () => { const n = (getUserProfile()?.name || '').trim(); return n || getUserId(); },
+            getUserRole: () => getUserProfile().role
           };
           levelEditor.init(editorEnv);
         }
@@ -4566,7 +3357,7 @@ canvas.addEventListener('mousedown', (e) => {
             };
             return;
           }
-          if (hs.action === 'courseCreator' && userProfile.role === 'admin') {
+          if (hs.action === 'courseCreator' && getUserProfile().role === 'admin') {
             // Open Course Creator overlay for admin users
             void showUiCourseCreator([]);
             return;
@@ -4687,7 +3478,7 @@ canvas.addEventListener('mousedown', (e) => {
         posts,
         polyWalls,
         oneWayWalls,
-        userProfile
+        userProfile: getUserProfile()
       }),
       setGlobalState: (state: any) => {
         if (state.levelCanvas) levelCanvas = state.levelCanvas;
@@ -4708,8 +3499,8 @@ canvas.addEventListener('mousedown', (e) => {
       getUserId,
       exitToMenu: () => { try { levelEditor.reset(); } catch {} gameState = 'menu'; },
       testLevel: testLevelFromEditor,
-      getUserName: () => ((userProfile?.name ?? getUserId()) + ''),
-      getUserRole: () => userProfile.role
+      getUserName: () => ((getUserProfile()?.name ?? getUserId()) + ''),
+      getUserRole: () => getUserProfile().role
     };
     (editorEnv as any).showLoadLevels = (levels: Array<{ id: string; title: string; author: string; source: 'built-in' | 'cloud' | 'local'; data: any; lastModified?: number }>) => showUiLoadLevels(levels);
     levelEditor.handleMouseDown(e, editorEnv);
@@ -4784,44 +3575,44 @@ canvas.addEventListener('mousedown', (e) => {
                 const { FirebaseDatabase } = await import('./firebase/database.js');
                 const gs = await FirebaseDatabase.getGameSettings();
                 if (gs) {
-                  gameSettingsState.slopeAccel = typeof gs.slopeAccel === 'number' ? gs.slopeAccel : physicsSlopeAccel;
-                  gameSettingsState.frictionK = typeof gs.frictionK === 'number' ? gs.frictionK : physicsFrictionK;
-                  gameSettingsState.sandMultiplier = typeof gs.sandMultiplier === 'number' ? gs.sandMultiplier : physicsSandMultiplier;
-                  gameSettingsState.baselineShotPx = typeof gs.baselineShotPx === 'number' ? gs.baselineShotPx : gameSettingsState.baselineShotPx;
-                  gameSettingsState.turnPenaltyPerTurn = typeof gs.turnPenaltyPerTurn === 'number' ? gs.turnPenaltyPerTurn : gameSettingsState.turnPenaltyPerTurn;
-                  gameSettingsState.hillBump = typeof gs.hillBump === 'number' ? gs.hillBump : gameSettingsState.hillBump;
-                  gameSettingsState.bankWeight = typeof gs.bankWeight === 'number' ? gs.bankWeight : gameSettingsState.bankWeight;
-                  const radius = typeof gs.ballRadius === 'number' ? Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gs.ballRadius)) : gameSettingsState.ballRadius;
-                  gameSettingsState.ballRadius = radius;
-                  ballRadiusSetting = radius;
+                  getGameSettingsState().slopeAccel = typeof gs.slopeAccel === 'number' ? gs.slopeAccel : physicsSlopeAccel;
+                  getGameSettingsState().frictionK = typeof gs.frictionK === 'number' ? gs.frictionK : physicsFrictionK;
+                  getGameSettingsState().sandMultiplier = typeof gs.sandMultiplier === 'number' ? gs.sandMultiplier : physicsSandMultiplier;
+                  getGameSettingsState().baselineShotPx = typeof gs.baselineShotPx === 'number' ? gs.baselineShotPx : getGameSettingsState().baselineShotPx;
+                  getGameSettingsState().turnPenaltyPerTurn = typeof gs.turnPenaltyPerTurn === 'number' ? gs.turnPenaltyPerTurn : getGameSettingsState().turnPenaltyPerTurn;
+                  getGameSettingsState().hillBump = typeof gs.hillBump === 'number' ? gs.hillBump : getGameSettingsState().hillBump;
+                  getGameSettingsState().bankWeight = typeof gs.bankWeight === 'number' ? gs.bankWeight : getGameSettingsState().bankWeight;
+                  const radius = typeof gs.ballRadius === 'number' ? Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gs.ballRadius)) : getGameSettingsState().ballRadius;
+                  getGameSettingsState().ballRadius = radius;
+                  setBallRadiusSetting(radius);
                 } else {
-                  gameSettingsState.slopeAccel = physicsSlopeAccel;
-                  gameSettingsState.frictionK = physicsFrictionK;
-                  gameSettingsState.sandMultiplier = physicsSandMultiplier;
-                  ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gameSettingsState.ballRadius));
-                  gameSettingsState.ballRadius = ballRadiusSetting;
+                  getGameSettingsState().slopeAccel = physicsSlopeAccel;
+                  getGameSettingsState().frictionK = physicsFrictionK;
+                  getGameSettingsState().sandMultiplier = physicsSandMultiplier;
+                  setBallRadiusSetting(Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, getGameSettingsState().ballRadius)));
+                  getGameSettingsState().ballRadius = getBallRadiusSetting();
                   // keep defaults for heuristic coefficients
                 }
               } else {
-                gameSettingsState.slopeAccel = physicsSlopeAccel;
-                gameSettingsState.frictionK = physicsFrictionK;
-                gameSettingsState.sandMultiplier = physicsSandMultiplier;
-                ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gameSettingsState.ballRadius));
-                gameSettingsState.ballRadius = ballRadiusSetting;
+                getGameSettingsState().slopeAccel = physicsSlopeAccel;
+                getGameSettingsState().frictionK = physicsFrictionK;
+                getGameSettingsState().sandMultiplier = physicsSandMultiplier;
+                setBallRadiusSetting(Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, getGameSettingsState().ballRadius)));
+                getGameSettingsState().ballRadius = getBallRadiusSetting();
               }
               // snapshot previous for quick revert
-              gameSettingsPrev = {
-                slopeAccel: gameSettingsState.slopeAccel,
-                frictionK: gameSettingsState.frictionK,
-                sandMultiplier: gameSettingsState.sandMultiplier,
-                baselineShotPx: gameSettingsState.baselineShotPx,
-                turnPenaltyPerTurn: gameSettingsState.turnPenaltyPerTurn,
-                hillBump: gameSettingsState.hillBump,
-                bankWeight: gameSettingsState.bankWeight,
-                ballRadius: gameSettingsState.ballRadius
-              };
-              ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gameSettingsState.ballRadius));
-              ball.r = ballRadiusSetting;
+              setGameSettingsPrev({
+                slopeAccel: getGameSettingsState().slopeAccel,
+                frictionK: getGameSettingsState().frictionK,
+                sandMultiplier: getGameSettingsState().sandMultiplier,
+                baselineShotPx: getGameSettingsState().baselineShotPx,
+                turnPenaltyPerTurn: getGameSettingsState().turnPenaltyPerTurn,
+                hillBump: getGameSettingsState().hillBump,
+                bankWeight: getGameSettingsState().bankWeight,
+                ballRadius: getGameSettingsState().ballRadius
+              });
+              setBallRadiusSetting(Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, getGameSettingsState().ballRadius)));
+              ball.r = getBallRadiusSetting();
               gameState = 'gameSettings';
             } catch (e) {
               console.error('Failed to load game settings', e);
@@ -4842,53 +3633,53 @@ canvas.addEventListener('mousedown', (e) => {
 
   // Game Settings actions
   if (gameState === 'gameSettings') {
-    for (const hs of gameSettingsHotspots) {
+    for (const hs of getGameSettingsHotspots()) {
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) {
         const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
         const applySlider = (field: GameSettingsField, x: number) => {
           // map x within slider rect to value
-          const s = gameSettingsHotspots.find(h => h.kind === 'slider' && h.field === field)!;
+          const s = getGameSettingsHotspots().find(h => h.kind === 'slider' && h.field === field)!;
           const t = clamp((x - s.x) / s.w, 0, 1);
-          if (field === 'slope') gameSettingsState.slopeAccel = Math.round(200 + t * (2000 - 200));
-          if (field === 'friction') gameSettingsState.frictionK = +(0.2 + t * (2.0 - 0.2)).toFixed(2);
-          if (field === 'sand') gameSettingsState.sandMultiplier = +(1 + t * (10 - 1)).toFixed(2);
-          if (field === 'baseline') gameSettingsState.baselineShotPx = Math.round(200 + t * (500 - 200));
-          if (field === 'turnPenalty') gameSettingsState.turnPenaltyPerTurn = +(0.00 + t * (0.30 - 0.00)).toFixed(3);
-          if (field === 'hillBump') gameSettingsState.hillBump = +(0.00 + t * (1.00 - 0.00)).toFixed(2);
-          if (field === 'bankWeight') gameSettingsState.bankWeight = +(0.00 + t * (0.50 - 0.00)).toFixed(2);
+          if (field === 'slope') getGameSettingsState().slopeAccel = Math.round(200 + t * (2000 - 200));
+          if (field === 'friction') getGameSettingsState().frictionK = +(0.2 + t * (2.0 - 0.2)).toFixed(2);
+          if (field === 'sand') getGameSettingsState().sandMultiplier = +(1 + t * (10 - 1)).toFixed(2);
+          if (field === 'baseline') getGameSettingsState().baselineShotPx = Math.round(200 + t * (500 - 200));
+          if (field === 'turnPenalty') getGameSettingsState().turnPenaltyPerTurn = +(0.00 + t * (0.30 - 0.00)).toFixed(3);
+          if (field === 'hillBump') getGameSettingsState().hillBump = +(0.00 + t * (1.00 - 0.00)).toFixed(2);
+          if (field === 'bankWeight') getGameSettingsState().bankWeight = +(0.00 + t * (0.50 - 0.00)).toFixed(2);
           if (field === 'ballRadius') {
-            gameSettingsState.ballRadius = Math.round(BALL_RADIUS_MIN + t * (BALL_RADIUS_MAX - BALL_RADIUS_MIN));
-            ballRadiusSetting = gameSettingsState.ballRadius;
-            ball.r = ballRadiusSetting;
+            getGameSettingsState().ballRadius = Math.round(BALL_RADIUS_MIN + t * (BALL_RADIUS_MAX - BALL_RADIUS_MIN));
+            setBallRadiusSetting(getGameSettingsState().ballRadius);
+            ball.r = getBallRadiusSetting();
           }
         };
         if (hs.kind === 'minus' && hs.field) {
-          if (hs.field === 'slope') gameSettingsState.slopeAccel = clamp(gameSettingsState.slopeAccel - 20, 200, 2000);
-          if (hs.field === 'friction') gameSettingsState.frictionK = clamp(+((gameSettingsState.frictionK - 0.05).toFixed(2)), 0.2, 2.0);
-          if (hs.field === 'sand') gameSettingsState.sandMultiplier = clamp(+((gameSettingsState.sandMultiplier - 0.2).toFixed(2)), 1.0, 10.0);
-          if (hs.field === 'baseline') gameSettingsState.baselineShotPx = clamp(gameSettingsState.baselineShotPx - 5, 200, 500);
-          if (hs.field === 'turnPenalty') gameSettingsState.turnPenaltyPerTurn = clamp(+((gameSettingsState.turnPenaltyPerTurn - 0.01).toFixed(3)), 0.00, 0.30);
-          if (hs.field === 'hillBump') gameSettingsState.hillBump = clamp(+((gameSettingsState.hillBump - 0.02).toFixed(2)), 0.00, 1.00);
-          if (hs.field === 'bankWeight') gameSettingsState.bankWeight = clamp(+((gameSettingsState.bankWeight - 0.01).toFixed(2)), 0.00, 0.50);
+          if (hs.field === 'slope') getGameSettingsState().slopeAccel = clamp(getGameSettingsState().slopeAccel - 20, 200, 2000);
+          if (hs.field === 'friction') getGameSettingsState().frictionK = clamp(+((getGameSettingsState().frictionK - 0.05).toFixed(2)), 0.2, 2.0);
+          if (hs.field === 'sand') getGameSettingsState().sandMultiplier = clamp(+((getGameSettingsState().sandMultiplier - 0.2).toFixed(2)), 1.0, 10.0);
+          if (hs.field === 'baseline') getGameSettingsState().baselineShotPx = clamp(getGameSettingsState().baselineShotPx - 5, 200, 500);
+          if (hs.field === 'turnPenalty') getGameSettingsState().turnPenaltyPerTurn = clamp(+((getGameSettingsState().turnPenaltyPerTurn - 0.01).toFixed(3)), 0.00, 0.30);
+          if (hs.field === 'hillBump') getGameSettingsState().hillBump = clamp(+((getGameSettingsState().hillBump - 0.02).toFixed(2)), 0.00, 1.00);
+          if (hs.field === 'bankWeight') getGameSettingsState().bankWeight = clamp(+((getGameSettingsState().bankWeight - 0.01).toFixed(2)), 0.00, 0.50);
           if (hs.field === 'ballRadius') {
-            gameSettingsState.ballRadius = clamp(gameSettingsState.ballRadius - 1, BALL_RADIUS_MIN, BALL_RADIUS_MAX);
-            ballRadiusSetting = gameSettingsState.ballRadius;
-            ball.r = ballRadiusSetting;
+            getGameSettingsState().ballRadius = clamp(getGameSettingsState().ballRadius - 1, BALL_RADIUS_MIN, BALL_RADIUS_MAX);
+            setBallRadiusSetting(getGameSettingsState().ballRadius);
+            ball.r = getBallRadiusSetting();
           }
           return;
         }
         if (hs.kind === 'plus' && hs.field) {
-          if (hs.field === 'slope') gameSettingsState.slopeAccel = clamp(gameSettingsState.slopeAccel + 20, 200, 2000);
-          if (hs.field === 'friction') gameSettingsState.frictionK = clamp(+((gameSettingsState.frictionK + 0.05).toFixed(2)), 0.2, 2.0);
-          if (hs.field === 'sand') gameSettingsState.sandMultiplier = clamp(+((gameSettingsState.sandMultiplier + 0.2).toFixed(2)), 1.0, 10.0);
-          if (hs.field === 'baseline') gameSettingsState.baselineShotPx = clamp(gameSettingsState.baselineShotPx + 5, 200, 500);
-          if (hs.field === 'turnPenalty') gameSettingsState.turnPenaltyPerTurn = clamp(+((gameSettingsState.turnPenaltyPerTurn + 0.01).toFixed(3)), 0.00, 0.30);
-          if (hs.field === 'hillBump') gameSettingsState.hillBump = clamp(+((gameSettingsState.hillBump + 0.02).toFixed(2)), 0.00, 1.00);
-          if (hs.field === 'bankWeight') gameSettingsState.bankWeight = clamp(+((gameSettingsState.bankWeight + 0.01).toFixed(2)), 0.00, 0.50);
+          if (hs.field === 'slope') getGameSettingsState().slopeAccel = clamp(getGameSettingsState().slopeAccel + 20, 200, 2000);
+          if (hs.field === 'friction') getGameSettingsState().frictionK = clamp(+((getGameSettingsState().frictionK + 0.05).toFixed(2)), 0.2, 2.0);
+          if (hs.field === 'sand') getGameSettingsState().sandMultiplier = clamp(+((getGameSettingsState().sandMultiplier + 0.2).toFixed(2)), 1.0, 10.0);
+          if (hs.field === 'baseline') getGameSettingsState().baselineShotPx = clamp(getGameSettingsState().baselineShotPx + 5, 200, 500);
+          if (hs.field === 'turnPenalty') getGameSettingsState().turnPenaltyPerTurn = clamp(+((getGameSettingsState().turnPenaltyPerTurn + 0.01).toFixed(3)), 0.00, 0.30);
+          if (hs.field === 'hillBump') getGameSettingsState().hillBump = clamp(+((getGameSettingsState().hillBump + 0.02).toFixed(2)), 0.00, 1.00);
+          if (hs.field === 'bankWeight') getGameSettingsState().bankWeight = clamp(+((getGameSettingsState().bankWeight + 0.01).toFixed(2)), 0.00, 0.50);
           if (hs.field === 'ballRadius') {
-            gameSettingsState.ballRadius = clamp(gameSettingsState.ballRadius + 1, BALL_RADIUS_MIN, BALL_RADIUS_MAX);
-            ballRadiusSetting = gameSettingsState.ballRadius;
-            ball.r = ballRadiusSetting;
+            getGameSettingsState().ballRadius = clamp(getGameSettingsState().ballRadius + 1, BALL_RADIUS_MIN, BALL_RADIUS_MAX);
+            setBallRadiusSetting(getGameSettingsState().ballRadius);
+            ball.r = getBallRadiusSetting();
           }
           return;
         }
@@ -4901,21 +3692,21 @@ canvas.addEventListener('mousedown', (e) => {
             const ok = await showUiConfirm('Reset all Game Settings to defaults? You can Save to persist or Cancel to discard.', 'Reset to Defaults');
             if (!ok) return;
             // restore defaults locally (requires Save to persist)
-            gameSettingsState = { ...GAME_SETTINGS_DEFAULTS };
-            ballRadiusSetting = gameSettingsState.ballRadius;
-            ball.r = ballRadiusSetting;
+            setGameSettingsState({ ...GAME_SETTINGS_DEFAULTS });
+            setBallRadiusSetting(getGameSettingsState().ballRadius);
+            ball.r = getBallRadiusSetting();
             showUiToast('Defaults applied (Save to persist)');
           })();
           return;
         }
         if (hs.kind === 'previous') {
           (async () => {
-            if (!gameSettingsPrev) { showUiToast('No previous settings snapshot'); return; }
+            if (!getGameSettingsPrev()) { showUiToast('No previous settings snapshot'); return; }
             const ok = await showUiConfirm('Restore the settings snapshot captured when you opened this screen? You can Save to persist or Cancel to discard.', 'Restore Previous');
             if (!ok) return;
-            gameSettingsState = { ...gameSettingsPrev } as any;
-            ballRadiusSetting = gameSettingsState.ballRadius;
-            ball.r = ballRadiusSetting;
+            setGameSettingsState({ ...getGameSettingsPrev()! } as GameSettingsState);
+            setBallRadiusSetting(getGameSettingsState().ballRadius);
+            ball.r = getBallRadiusSetting();
             showUiToast('Previous settings applied (Save to persist)');
           })();
           return;
@@ -4926,21 +3717,21 @@ canvas.addEventListener('mousedown', (e) => {
               if (!firebaseReady) { showUiToast('Firebase not ready'); return; }
               const { FirebaseDatabase } = await import('./firebase/database.js');
               await FirebaseDatabase.updateGameSettings({
-                slopeAccel: gameSettingsState.slopeAccel,
-                frictionK: gameSettingsState.frictionK,
-                sandMultiplier: gameSettingsState.sandMultiplier,
-                baselineShotPx: gameSettingsState.baselineShotPx,
-                turnPenaltyPerTurn: gameSettingsState.turnPenaltyPerTurn,
-                hillBump: gameSettingsState.hillBump,
-                bankWeight: gameSettingsState.bankWeight,
-                ballRadius: gameSettingsState.ballRadius
+                slopeAccel: getGameSettingsState().slopeAccel,
+                frictionK: getGameSettingsState().frictionK,
+                sandMultiplier: getGameSettingsState().sandMultiplier,
+                baselineShotPx: getGameSettingsState().baselineShotPx,
+                turnPenaltyPerTurn: getGameSettingsState().turnPenaltyPerTurn,
+                hillBump: getGameSettingsState().hillBump,
+                bankWeight: getGameSettingsState().bankWeight,
+                ballRadius: getGameSettingsState().ballRadius
               });
               // Apply runtime
-              physicsSlopeAccel = gameSettingsState.slopeAccel;
-              physicsFrictionK = gameSettingsState.frictionK;
-              physicsSandMultiplier = gameSettingsState.sandMultiplier;
-              ballRadiusSetting = Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, gameSettingsState.ballRadius));
-              ball.r = ballRadiusSetting;
+              physicsSlopeAccel = getGameSettingsState().slopeAccel;
+              physicsFrictionK = getGameSettingsState().frictionK;
+              physicsSandMultiplier = getGameSettingsState().sandMultiplier;
+              setBallRadiusSetting(Math.max(BALL_RADIUS_MIN, Math.min(BALL_RADIUS_MAX, getGameSettingsState().ballRadius)));
+              ball.r = getBallRadiusSetting();
               showUiToast('Game settings saved');
             } catch (e) {
               console.error('Failed to save game settings', e);
@@ -5134,7 +3925,7 @@ canvas.addEventListener('mousemove', (e) => {
     hoverMainName = p.x >= nr.x && p.x <= nr.x + nr.w && p.y >= nr.y && p.y <= nr.y + nr.h;
     const cg = getMainChangelogRect();
     hoverMainChangelog = p.x >= cg.x && p.x <= cg.x + cg.w && p.y >= cg.y && p.y <= cg.y + cg.h;
-    if (hoverMainName || isEditingUserName) {
+    if (hoverMainName || getIsEditingUserName()) {
       canvas.style.cursor = 'text';
     } else {
       const canStart = isStartEnabled();
@@ -5198,12 +3989,12 @@ canvas.addEventListener('mousemove', (e) => {
         posts,
         polyWalls,
         oneWayWalls,
-        userProfile,
+        userProfile: getUserProfile(),
         // expose heuristic coefficients for editor
-        baselineShotPx: gameSettingsState.baselineShotPx,
-        turnPenaltyPerTurn: gameSettingsState.turnPenaltyPerTurn,
-        hillBump: gameSettingsState.hillBump,
-        bankWeight: gameSettingsState.bankWeight,
+        baselineShotPx: getGameSettingsState().baselineShotPx,
+        turnPenaltyPerTurn: getGameSettingsState().turnPenaltyPerTurn,
+        hillBump: getGameSettingsState().hillBump,
+        bankWeight: getGameSettingsState().bankWeight,
         sandSkimEnabled: sandSkimEnabled,
         showSlopeArrows: showSlopeArrows
       }),
@@ -5226,8 +4017,8 @@ canvas.addEventListener('mousemove', (e) => {
       getUserId,
       exitToMenu: () => { try { levelEditor.reset(); } catch {} gameState = 'menu'; },
       testLevel: testLevelFromEditor,
-      getUserName: () => ((userProfile?.name ?? getUserId()) + ''),
-      getUserRole: () => userProfile.role
+      getUserName: () => ((getUserProfile()?.name ?? getUserId()) + ''),
+      getUserRole: () => getUserProfile().role
     };
     (editorEnv as any).showLoadLevels = (levels: Array<{ id: string; title: string; author: string; source: 'built-in' | 'cloud' | 'local'; data: any; lastModified?: number }>) => showUiLoadLevels(levels);
     levelEditor.handleMouseMove(e as MouseEvent, editorEnv);
@@ -5290,11 +4081,11 @@ canvas.addEventListener('mousemove', (e) => {
   }
   if (gameState === 'summary') {
     let hoverIndex = -1;
-    for (let i = 0; i < summaryHotspots.length; i++) {
-      const hs = summaryHotspots[i];
+    for (let i = 0; i < getSummaryHotspots().length; i++) {
+      const hs = getSummaryHotspots()[i];
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) { hoverIndex = i; break; }
     }
-    if (hoverIndex >= 0) summaryFocusIndex = hoverIndex;
+    if (hoverIndex >= 0) setSummaryFocusIndex(hoverIndex);
     canvas.style.cursor = hoverIndex >= 0 ? 'pointer' : 'default';
     return;
   }
@@ -5351,7 +4142,7 @@ canvas.addEventListener('mousemove', (e) => {
   }
   if (gameState === 'gameSettings') {
     let over = false;
-    for (const hs of gameSettingsHotspots) {
+    for (const hs of getGameSettingsHotspots()) {
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) { over = true; break; }
     }
     canvas.style.cursor = over ? 'pointer' : 'default';
@@ -5465,12 +4256,12 @@ canvas.addEventListener('mouseup', (e) => {
         posts,
         polyWalls,
         oneWayWalls,
-        userProfile,
+        userProfile: getUserProfile(),
         // expose heuristic coefficients for editor
-        baselineShotPx: gameSettingsState.baselineShotPx,
-        turnPenaltyPerTurn: gameSettingsState.turnPenaltyPerTurn,
-        hillBump: gameSettingsState.hillBump,
-        bankWeight: gameSettingsState.bankWeight
+        baselineShotPx: getGameSettingsState().baselineShotPx,
+        turnPenaltyPerTurn: getGameSettingsState().turnPenaltyPerTurn,
+        hillBump: getGameSettingsState().hillBump,
+        bankWeight: getGameSettingsState().bankWeight
       }),
       setGlobalState: (state: any) => {
         if (state.levelCanvas) levelCanvas = state.levelCanvas;
@@ -5491,8 +4282,8 @@ canvas.addEventListener('mouseup', (e) => {
       getUserId,
       exitToMenu: () => { gameState = 'menu'; },
       testLevel: testLevelFromEditor,
-      getUserName: () => ((userProfile?.name ?? getUserId()) + ''),
-      getUserRole: () => userProfile.role
+      getUserName: () => ((getUserProfile()?.name ?? getUserId()) + ''),
+      getUserRole: () => getUserProfile().role
     };
     (editorEnv as any).showLoadLevels = (levels: Array<{ id: string; title: string; author: string; source: 'built-in' | 'cloud' | 'local'; data: any; lastModified?: number }>) => showUiLoadLevels(levels);
     levelEditor.handleMouseUp(e as MouseEvent, editorEnv);
@@ -5535,7 +4326,7 @@ canvas.addEventListener('click', (e) => {
     advanceAfterSunk();
   } else if (gameState === 'summary') {
     const p = worldFromEvent(e); // canvas coords
-    const target = summaryHotspots.find(hs => p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h);
+    const target = getSummaryHotspots().find(hs => p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h);
     if (target) {
       handleSummaryAction(target.action);
     }
@@ -5637,18 +4428,18 @@ function handleCanvasWheel(e: WheelEvent): void {
   }
 
   // --- Game-state scroll branches (mirrors former inline handler) ---
-  if (gameState === 'summary' && summaryMode === 'course') {
+  if (gameState === 'summary' && getSummaryMode() === 'course') {
     e.preventDefault();
     const layout = getSummaryLayout();
     const { maxScroll } = getCourseSummaryScrollMetrics(layout.contentH);
     if (maxScroll <= 0) {
-      summaryScrollOffset = 0;
+      setSummaryScrollOffset(0);
       return;
     }
     const direction = Math.sign(e.deltaY);
     if (direction === 0) return;
-    const next = summaryScrollOffset + direction * SUMMARY_ROW_HEIGHT;
-    summaryScrollOffset = Math.max(0, Math.min(maxScroll, next));
+    const next = getSummaryScrollOffset() + direction * getSummaryRowHeight();
+    setSummaryScrollOffset(Math.max(0, Math.min(maxScroll, next)));
     return;
   }
   if (gameState === 'changelog') {
@@ -5771,12 +4562,12 @@ function handleLevelEditorKeys(e: KeyboardEvent): void {
       bridges,
       posts,
       polyWalls,
-      userProfile,
+      userProfile: getUserProfile(),
       // expose heuristic coefficients for editor
-      baselineShotPx: gameSettingsState.baselineShotPx,
-      turnPenaltyPerTurn: gameSettingsState.turnPenaltyPerTurn,
-      hillBump: gameSettingsState.hillBump,
-      bankWeight: gameSettingsState.bankWeight
+      baselineShotPx: getGameSettingsState().baselineShotPx,
+      turnPenaltyPerTurn: getGameSettingsState().turnPenaltyPerTurn,
+      hillBump: getGameSettingsState().hillBump,
+      bankWeight: getGameSettingsState().bankWeight
     }),
     setGlobalState: (state: any) => {
       if (state.levelCanvas) levelCanvas = state.levelCanvas;
@@ -5796,8 +4587,8 @@ function handleLevelEditorKeys(e: KeyboardEvent): void {
     getUserId,
     exitToMenu: () => { gameState = 'menu'; },
     testLevel: testLevelFromEditor,
-    getUserName: () => ((userProfile?.name ?? getUserId()) + ''),
-    getUserRole: () => userProfile.role
+    getUserName: () => ((getUserProfile()?.name ?? getUserId()) + ''),
+    getUserRole: () => getUserProfile().role
   };
   levelEditor.handleKeyDown(e, editorEnv);
 }
@@ -5805,13 +4596,13 @@ function handleLevelEditorKeys(e: KeyboardEvent): void {
 
 // Username input handling (menu only)
 function handleNameEditKey(e: KeyboardEvent): void {
-  if (gameState !== 'menu' || !isEditingUserName) return;
+  if (gameState !== 'menu' || !getIsEditingUserName()) return;
   const key = e.key;
-  if (key === 'Enter') { isEditingUserName = false; e.preventDefault(); return; }
-  if (key === 'Escape') { isEditingUserName = false; e.preventDefault(); return; }
+  if (key === 'Enter') { setIsEditingUserName(false); e.preventDefault(); return; }
+  if (key === 'Escape') { setIsEditingUserName(false); e.preventDefault(); return; }
   if (key === 'Backspace') {
-    if (userProfile.name.length > 0) {
-      userProfile.name = userProfile.name.slice(0, -1);
+    if (getUserProfile().name.length > 0) {
+      getUserProfile().name = getUserProfile().name.slice(0, -1);
       saveUserProfile();
     }
     e.preventDefault();
@@ -5819,8 +4610,8 @@ function handleNameEditKey(e: KeyboardEvent): void {
   }
   if (key.length === 1) {
     // Accept a conservative set of characters
-    if (/^[A-Za-z0-9 _.'-]$/.test(key) && userProfile.name.length < 24) {
-      userProfile.name += key;
+    if (/^[A-Za-z0-9 _.'-]$/.test(key) && getUserProfile().name.length < 24) {
+      getUserProfile().name += key;
       saveUserProfile();
       e.preventDefault();
     }
@@ -5839,7 +4630,7 @@ function handleAdminUsersShortcut(e: KeyboardEvent): void {
   const isShiftF = !!e.shiftKey && (e.code === 'KeyF' || keyLower === 'f');
   if (!isShiftF) return;
   // Only admins can open Admin Menu
-  if (userProfile.role !== 'admin') return;
+  if (getUserProfile().role !== 'admin') return;
   // Transition into Admin Menu
   previousGameState = gameState;
   gameState = 'adminMenu';
@@ -6726,23 +5517,23 @@ function draw(): void {
     })();
     // Username input
     const nr = getMainNameRect();
-    ctx.lineWidth = isEditingUserName ? 2 : 1.5;
-    ctx.strokeStyle = (hoverMainName || isEditingUserName) ? '#ffffff' : '#cfd2cf';
+    ctx.lineWidth = getIsEditingUserName() ? 2 : 1.5;
+    ctx.strokeStyle = (hoverMainName || getIsEditingUserName()) ? '#ffffff' : '#cfd2cf';
     ctx.fillStyle = 'rgba(255,255,255,0.10)';
     ctx.fillRect(nr.x, nr.y, nr.w, nr.h);
     ctx.strokeRect(nr.x, nr.y, nr.w, nr.h);
     ctx.fillStyle = '#ffffff';
     ctx.font = '16px system-ui, sans-serif';
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    const nameText = (userProfile.name || '');
+    const nameText = (getUserProfile().name || '');
     const placeholder = 'Enter name…';
-    const showingPlaceholder = !isEditingUserName && nameText.trim().length === 0;
+    const showingPlaceholder = !getIsEditingUserName() && nameText.trim().length === 0;
     ctx.globalAlpha = showingPlaceholder ? 0.6 : 1;
     const displayText = showingPlaceholder ? placeholder : nameText;
     ctx.fillText(displayText, nr.x + 8, nr.y + nr.h/2 + 0.5);
     ctx.globalAlpha = 1;
     // Blinking caret when editing (draw at end of current text)
-    if (isEditingUserName) {
+    if (getIsEditingUserName()) {
       const t = (typeof performance !== 'undefined' ? performance.now() : Date.now());
       if (Math.floor(t / 500) % 2 === 0) {
         const caretX = nr.x + 8 + ctx.measureText(nameText).width;
@@ -6758,7 +5549,7 @@ function draw(): void {
 
     // Disabled user hint below input
     {
-      const typedName = (userProfile.name || '').trim();
+      const typedName = (getUserProfile().name || '').trim();
       if (typedName && isNameDisabled(typedName)) {
         ctx.save();
         ctx.font = '12px system-ui, sans-serif';
@@ -6874,12 +5665,12 @@ function draw(): void {
         bridges,
         posts,
         polyWalls,
-        userProfile,
+        userProfile: getUserProfile(),
         // expose heuristic coefficients for editor
-        baselineShotPx: gameSettingsState.baselineShotPx,
-        turnPenaltyPerTurn: gameSettingsState.turnPenaltyPerTurn,
-        hillBump: gameSettingsState.hillBump,
-        bankWeight: gameSettingsState.bankWeight
+        baselineShotPx: getGameSettingsState().baselineShotPx,
+        turnPenaltyPerTurn: getGameSettingsState().turnPenaltyPerTurn,
+        hillBump: getGameSettingsState().hillBump,
+        bankWeight: getGameSettingsState().bankWeight
       }),
       setGlobalState: (state: any) => {
         if (state.levelCanvas) levelCanvas = state.levelCanvas;
@@ -6899,8 +5690,8 @@ function draw(): void {
       getUserId,
       exitToMenu: () => { gameState = 'menu'; },
       testLevel: testLevelFromEditor,
-      getUserName: () => ((userProfile?.name ?? getUserId()) + ''),
-      getUserRole: () => userProfile.role
+      getUserName: () => ((getUserProfile()?.name ?? getUserId()) + ''),
+      getUserRole: () => getUserProfile().role
     };
     levelEditor.render(editorEnv);
     renderGlobalOverlays();
@@ -6973,7 +5764,7 @@ function draw(): void {
   
   // Game Settings screen (Admin)
   if (gameState === 'gameSettings') {
-    gameSettingsHotspots = [];
+    setGameSettingsHotspots([]);
     
     // Background panel (centered 800x600)
     const panelW = 800, panelH = 600;
@@ -6997,13 +5788,13 @@ function draw(): void {
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
       ctx.font = '16px system-ui, sans-serif';
       ctx.fillStyle = '#ffffff';
-      const val = field === 'slope' ? gameSettingsState.slopeAccel
-        : (field === 'friction' ? gameSettingsState.frictionK
-        : (field === 'sand' ? gameSettingsState.sandMultiplier
-        : (field === 'baseline' ? gameSettingsState.baselineShotPx
-        : (field === 'turnPenalty' ? gameSettingsState.turnPenaltyPerTurn
-        : (field === 'hillBump' ? gameSettingsState.hillBump
-        : (field === 'ballRadius' ? gameSettingsState.ballRadius : gameSettingsState.bankWeight))))));
+      const val = field === 'slope' ? getGameSettingsState().slopeAccel
+        : (field === 'friction' ? getGameSettingsState().frictionK
+        : (field === 'sand' ? getGameSettingsState().sandMultiplier
+        : (field === 'baseline' ? getGameSettingsState().baselineShotPx
+        : (field === 'turnPenalty' ? getGameSettingsState().turnPenaltyPerTurn
+        : (field === 'hillBump' ? getGameSettingsState().hillBump
+        : (field === 'ballRadius' ? getGameSettingsState().ballRadius : getGameSettingsState().bankWeight))))));
       ctx.fillText(`${label}: ${valueFmt(val)}`, labelX, y);
       
       const rowY = y + 24;
@@ -7018,31 +5809,31 @@ function draw(): void {
       ctx.fillRect(minusX, rowY, minusW, h);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(minusX, rowY, minusW, h);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.fillText('−', minusX + minusW/2, rowY + h/2 + 0.5);
-      gameSettingsHotspots.push({ kind: 'minus', field, x: minusX, y: rowY, w: minusW, h });
+      getGameSettingsHotspots().push({ kind: 'minus', field, x: minusX, y: rowY, w: minusW, h });
       
       // slider track
       ctx.strokeStyle = 'rgba(255,255,255,0.30)'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(sliderX, rowY + h/2); ctx.lineTo(sliderX + sliderW, rowY + h/2); ctx.stroke();
       // thumb position
-      const v = field === 'slope' ? gameSettingsState.slopeAccel
-        : (field === 'friction' ? gameSettingsState.frictionK
-        : (field === 'sand' ? gameSettingsState.sandMultiplier
-        : (field === 'baseline' ? gameSettingsState.baselineShotPx
-        : (field === 'turnPenalty' ? gameSettingsState.turnPenaltyPerTurn
-        : (field === 'hillBump' ? gameSettingsState.hillBump
-        : (field === 'ballRadius' ? gameSettingsState.ballRadius : gameSettingsState.bankWeight))))));
+      const v = field === 'slope' ? getGameSettingsState().slopeAccel
+        : (field === 'friction' ? getGameSettingsState().frictionK
+        : (field === 'sand' ? getGameSettingsState().sandMultiplier
+        : (field === 'baseline' ? getGameSettingsState().baselineShotPx
+        : (field === 'turnPenalty' ? getGameSettingsState().turnPenaltyPerTurn
+        : (field === 'hillBump' ? getGameSettingsState().hillBump
+        : (field === 'ballRadius' ? getGameSettingsState().ballRadius : getGameSettingsState().bankWeight))))));
       const t = Math.max(0, Math.min(1, (v - min) / (max - min)));
       const thumbX = sliderX + t * sliderW;
       ctx.fillStyle = 'rgba(100,150,200,0.9)';
       ctx.beginPath(); ctx.arc(thumbX, rowY + h/2, 6, 0, Math.PI * 2); ctx.fill();
-      gameSettingsHotspots.push({ kind: 'slider', field, x: sliderX, y: rowY, w: sliderW, h });
+      getGameSettingsHotspots().push({ kind: 'slider', field, x: sliderX, y: rowY, w: sliderW, h });
       
       // plus
       ctx.fillStyle = 'rgba(255,255,255,0.10)';
       ctx.fillRect(plusX, rowY, plusW, h);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(plusX, rowY, plusW, h);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.fillText('+', plusX + plusW/2, rowY + h/2 + 0.5);
-      gameSettingsHotspots.push({ kind: 'plus', field, x: plusX, y: rowY, w: plusW, h });
+      getGameSettingsHotspots().push({ kind: 'plus', field, x: plusX, y: rowY, w: plusW, h });
     }
     
     const baseY = panelY + 100;
@@ -7065,25 +5856,25 @@ function draw(): void {
     ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(backX, by, btnW, btnH);
     ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '15px system-ui, sans-serif';
     ctx.fillText('Back', backX + btnW/2, by + btnH/2 + 0.5);
-    gameSettingsHotspots.push({ kind: 'back', x: backX, y: by, w: btnW, h: btnH });
+    getGameSettingsHotspots().push({ kind: 'back', x: backX, y: by, w: btnW, h: btnH });
     // Previous
     ctx.fillStyle = 'rgba(255,255,255,0.10)';
     ctx.fillRect(prevX, by, btnW, btnH);
     ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(prevX, by, btnW, btnH);
     ctx.fillStyle = '#ffffff'; ctx.fillText('Previous', prevX + btnW/2, by + btnH/2 + 0.5);
-    gameSettingsHotspots.push({ kind: 'previous', x: prevX, y: by, w: btnW, h: btnH });
+    getGameSettingsHotspots().push({ kind: 'previous', x: prevX, y: by, w: btnW, h: btnH });
     // Defaults
     ctx.fillStyle = 'rgba(255,255,255,0.10)';
     ctx.fillRect(defX, by, btnW, btnH);
     ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(defX, by, btnW, btnH);
     ctx.fillStyle = '#ffffff'; ctx.fillText('Defaults', defX + btnW/2, by + btnH/2 + 0.5);
-    gameSettingsHotspots.push({ kind: 'defaults', x: defX, y: by, w: btnW, h: btnH });
+    getGameSettingsHotspots().push({ kind: 'defaults', x: defX, y: by, w: btnW, h: btnH });
     
     ctx.fillStyle = 'rgba(100,150,200,0.80)';
     ctx.fillRect(saveX, by, btnW, btnH);
     ctx.strokeStyle = 'rgba(100,150,200,1)'; ctx.lineWidth = 1; ctx.strokeRect(saveX, by, btnW, btnH);
     ctx.fillStyle = '#ffffff'; ctx.fillText('Save', saveX + btnW/2, by + btnH/2 + 0.5);
-    gameSettingsHotspots.push({ kind: 'save', x: saveX, y: by, w: btnW, h: btnH });
+    getGameSettingsHotspots().push({ kind: 'save', x: saveX, y: by, w: btnW, h: btnH });
     
     renderGlobalOverlays();
     return;
@@ -7566,7 +6357,7 @@ function draw(): void {
     
     // Course Creator button (for admin users, left of User Made Levels)
     let backX = userLevelsX - buttonGap;
-    if (userProfile.role === 'admin') {
+    if (getUserProfile().role === 'admin') {
       const creatorBtnW = 120;
       const creatorX = backX - creatorBtnW;
       
@@ -8679,7 +7470,7 @@ function draw(): void {
   // left: show username, then Hole label shifted to the right
   ctx.textAlign = 'left';
   const leftBaseX = rrHUD.x + rrHUD.w + 12;
-  let ulabel = (userProfile.name || '').trim();
+  let ulabel = (getUserProfile().name || '').trim();
   if (!ulabel) ulabel = 'Player';
   if (ulabel.length > 18) ulabel = ulabel.slice(0, 17) + '…';
   ctx.fillText(ulabel, leftBaseX, 6);
@@ -9422,7 +8213,7 @@ function renderGlobalOverlays(): void {
       const filteredBySource = all.filter((it) => {
         if (active === 'all') return true;
         if (active === 'user') {
-          const my = ((userProfile?.name || '').trim().toLowerCase());
+          const my = ((getUserProfile()?.name || '').trim().toLowerCase());
           return my ? ((it.author || '').toLowerCase() === my) : false;
         }
         return it.source === active;
@@ -10941,15 +9732,15 @@ function handleGameStateKeyDown(e: KeyboardEvent): void {
   }
   if (gameState === 'summary') {
     if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') {
-      const btn = summaryHotspots[summaryFocusIndex];
+      const btn = getSummaryHotspots()[getSummaryFocusIndex()];
       if (btn) handleSummaryAction(btn.action);
     } else if (e.code === 'ArrowRight' || (e.code === 'Tab' && !e.shiftKey)) {
-      if (summaryHotspots.length > 0) {
-        summaryFocusIndex = (summaryFocusIndex + 1) % summaryHotspots.length;
+      if (getSummaryHotspots().length > 0) {
+        setSummaryFocusIndex((getSummaryFocusIndex() + 1) % getSummaryHotspots().length);
       }
     } else if (e.code === 'ArrowLeft' || (e.code === 'Tab' && e.shiftKey)) {
-      if (summaryHotspots.length > 0) {
-        summaryFocusIndex = (summaryFocusIndex - 1 + summaryHotspots.length) % summaryHotspots.length;
+      if (getSummaryHotspots().length > 0) {
+        setSummaryFocusIndex((getSummaryFocusIndex() - 1 + getSummaryHotspots().length) % getSummaryHotspots().length);
       }
     } else if (e.code === 'Escape' || e.code === 'KeyM') {
       goToMainMenuFromSummary();

@@ -375,8 +375,11 @@ async function loadLevelsFromFirebase(): Promise<Array<{ id: string; title: stri
   }
   
   try {
-    // Load levels from Firebase
-    const levels = await firebaseManager.levels.getAllLevels(undefined);
+    // Load levels from Firebase — admin users see all; non-admins see public + own only
+    const levels = await firebaseManager.levels.getAllLevels(
+      getUserId() || undefined,
+      getUserProfile()?.role === 'admin'
+    );
     
     // Convert Firebase levels to Load Levels format
     const levelList: Array<{ id: string; title: string; author: string; source: 'built-in' | 'cloud' | 'local'; data: any; lastModified?: number }> = levels.map(level => ({
@@ -447,10 +450,10 @@ const HEIGHT = canvas.height;
 // Ensure canvas can receive focus to improve keyboard reliability during mouse drags
 try {
   canvas.setAttribute('tabindex', '0');
-  (canvas as any).tabIndex = 0;
+  canvas.tabIndex = 0;
 } catch {}
 canvas.addEventListener('mousedown', () => {
-  try { (canvas as any).focus({ preventScroll: true }); } catch { try { (canvas as any).focus(); } catch {} }
+  try { canvas.focus({ preventScroll: true }); } catch { try { canvas.focus(); } catch {} }
 });
 // Disable default context menu to avoid interference
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1061,7 +1064,8 @@ async function loadUserLevelsList(): Promise<void> {
       // Ensure we are using the Firebase user ID for this name
       await ensureUserSyncedWithFirebase();
       const userId = getUserId();
-      const firebaseLevels = await firebaseManager.levels.getAllLevels(userId);
+      const currentUserIsAdmin = getUserProfile()?.role === 'admin';
+      const firebaseLevels = await firebaseManager.levels.getAllLevels(userId, currentUserIsAdmin);
       
       const allLevels: UserLevelEntry[] = firebaseLevels.map(entry => ({
         id: entry.name,
@@ -1170,7 +1174,10 @@ async function playUserLevel(level: UserLevelEntry): Promise<void> {
 
 // Edit a user level (if owner/admin)
 async function editUserLevel(level: UserLevelEntry): Promise<void> {
-  const isOwner = (level.author || '').toLowerCase() === (getUserProfile()?.name || '').toLowerCase();
+  // L5-21: Compare user IDs, not display names, to determine ownership
+  const currentUserId = getUserId();
+  const isOwner = (level.data?.meta?.authorId != null && level.data.meta.authorId === currentUserId)
+    || (level.data?.meta?.authorId == null && (level.author || '').toLowerCase() === (getUserProfile()?.name || '').toLowerCase());
   const isAdmin = getUserProfile()?.role === 'admin';
   
   if (!isOwner && !isAdmin) {
@@ -1261,7 +1268,10 @@ async function duplicateUserLevel(level: UserLevelEntry): Promise<void> {
 
 // Delete a user level (if owner/admin)
 async function deleteUserLevel(level: UserLevelEntry): Promise<void> {
-  const isOwner = (level.author || '').toLowerCase() === (getUserProfile()?.name || '').toLowerCase();
+  // L5-21: Compare user IDs, not display names, to determine ownership
+  const currentUserId = getUserId();
+  const isOwner = (level.data?.meta?.authorId != null && level.data.meta.authorId === currentUserId)
+    || (level.data?.meta?.authorId == null && (level.author || '').toLowerCase() === (getUserProfile()?.name || '').toLowerCase());
   const isAdmin = getUserProfile()?.role === 'admin';
   
   if (!isOwner && !isAdmin) {
@@ -1283,7 +1293,8 @@ async function deleteUserLevel(level: UserLevelEntry): Promise<void> {
         const userId = getUserId();
         if (userId && firebaseReady) {
           // Find the level by matching name and author
-          const firebaseLevels = await firebaseManager.levels.getAllLevels(userId);
+          const isAdminUser = getUserProfile()?.role === 'admin';
+          const firebaseLevels = await firebaseManager.levels.getAllLevels(userId, isAdminUser);
           const levelToDelete = firebaseLevels.find(l => l.title === level.name && l.author === level.author);
           
           if (level?.id) {
@@ -2052,8 +2063,9 @@ canvas.addEventListener('mousedown', (e) => {
     const nr = getMainNameRect();
     if (p.x >= nr.x && p.x <= nr.x + nr.w && p.y >= nr.y && p.y <= nr.y + nr.h) {
       setIsEditingUserName(true);
-      try { (canvas as any).focus({ preventScroll: true }); } catch {}
+      try { canvas.focus({ preventScroll: true }); } catch {}
       return;
+
     } else {
       setIsEditingUserName(false);
     }
@@ -2733,7 +2745,8 @@ canvas.addEventListener('mousedown', (e) => {
               break;
             case 'search':
               usersSearchActive = true;
-              try { (canvas as any).focus({ preventScroll: true }); } catch {}
+              try { canvas.focus({ preventScroll: true }); } catch {}
+
               break;
             case 'promote':
             case 'demote':
@@ -3259,7 +3272,8 @@ function handleCanvasWheel(e: WheelEvent): void {
       try { e.stopPropagation(); } catch {}
       const scrollDelta = e.deltaY > 0 ? 1 : -1;
       const items = getUiOverlay().listItems ?? [];
-      const maxScroll = Math.max(0, items.length - 8);
+      const DND_VISIBLE_ROWS = 8; // matches the rendered dndList height
+      const maxScroll = Math.max(0, items.length - DND_VISIBLE_ROWS);
       getUiOverlay().dndScroll = Math.max(0, Math.min(maxScroll, (getUiOverlay().dndScroll ?? 0) + scrollDelta));
       return;
     }
@@ -6438,7 +6452,10 @@ function preloadLevelByIndex(i: number): void {
   const path = levelPaths[clamped];
   if (levelCache.has(path)) return;
   // Do not attempt network fetch for synthetic dev paths; cache should be pre-seeded
-  if (path.startsWith('dev:')) return;
+  if (path.startsWith('dev:')) {
+    console.warn('loadLevel: skipping dev: path', path);
+    return;
+  }
   fetch(path)
     .then((res) => res.json())
     .then((lvl: Level) => { levelCache.set(path, lvl); })

@@ -451,6 +451,8 @@ export function validateLevelData(data: any): { valid: boolean; errors: string[]
       }
       if (typeof wall.x !== 'number' || typeof wall.y !== 'number' || typeof wall.w !== 'number' || typeof wall.h !== 'number') {
         errors.push(`oneWayWalls[${index}] must have numeric x, y, w, h`);
+      } else if (wall.w <= 0 || wall.h <= 0) {
+        errors.push(`oneWayWalls[${index}] has non-positive width or height`);
       }
       const dir = wall.orientation;
       if (dir !== 'N' && dir !== 'E' && dir !== 'S' && dir !== 'W') {

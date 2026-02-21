@@ -1,6 +1,6 @@
 // Firebase Realtime Database service layer
 import { database } from './config.js';
-import { ref, set, get, push, remove, update, onValue, off } from 'firebase/database';
+import { ref, set, get, push, remove, update, onValue, off, runTransaction } from 'firebase/database';
 
 // LevelData type used by DatabaseCleanup for data validation
 export interface LevelData {
@@ -416,14 +416,12 @@ export class FirebaseDatabase {
 
   static async ensureLeaderboard(kind: LeaderboardKind, boardId: string): Promise<void> {
     const boardRef = ref(database, this.leaderboardPath(kind, boardId));
-    const snapshot = await get(boardRef);
-    if (snapshot.exists()) return;
-
+    // F3-01: Use a transaction to atomically create the leaderboard only if it does not
+    // already exist, preventing race conditions from concurrent writers.
     const now = Date.now();
-    await set(boardRef, {
-      entries: {},
-      createdAt: now,
-      lastUpdated: now
+    await runTransaction(boardRef, (current) => {
+      if (current !== null) return; // already exists — abort transaction
+      return { entries: {}, createdAt: now, lastUpdated: now };
     });
   }
 

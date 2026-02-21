@@ -70,8 +70,8 @@ import {
   testLevel as _testLevel,
   openCourseCreator as _openCourseCreator,
 } from './editorSaveLoad';
-import { importLevelFromScreenshot } from './importScreenshot';
-import { estimatePar, suggestCupPositions as heuristicSuggestCups, lintCupPath, computePathDebug, suggestParK, type CandidatePath } from './levelHeuristics';
+import { importLevelFromScreenshot, didLastImportUseFallback } from './importScreenshot';
+import { estimatePar, suggestCupPositions as heuristicSuggestCups, lintCupPath, computePathDebug, suggestParK, buildGrid, type CandidatePath } from './levelHeuristics';
 import type { PathDebug } from './levelHeuristics';
 import {
   findPolygonVertexAtPoint as _findPolygonVertexAtPoint,
@@ -1027,6 +1027,10 @@ class LevelEditorImpl implements LevelEditor {
     this.uiHotspots = [];
     this.contextMenuHotspots = [];
     this.editorMenuActiveItemIndex = -1;
+    // L5-05: Reset pending placement confirms so stale confirms from a previous session
+    // do not bleed into the next session (e.g. after Back → re-enter editor)
+    this.pendingTeeConfirm = false;
+    this.pendingCupConfirm = false;
     // Clear transient interaction state
     this.clearDragState();
     // Clear undo/redo
@@ -5156,6 +5160,11 @@ class LevelEditorImpl implements LevelEditor {
     this.editorCurrentSavedId = null; // new imported draft
     this.applyLevelToEnv(fixed, env);
 
+    // L5-11: Warn the user if no fairway was detected and we fell back to full canvas
+    if (didLastImportUseFallback()) {
+      try { env.showToast('No fairway detected — using full canvas'); } catch {}
+    }
+
     // Import Review overlay (if available)
     try {
       const gridSize = (()=>{ try { return env.getGridSize(); } catch { return 20; } })();
@@ -5255,10 +5264,14 @@ class LevelEditorImpl implements LevelEditor {
 
     const level = applyLevelDataFixups({ ...this.editorLevelData });
     // L5-25: Normalize Unicode characters to ASCII equivalents before sanitizing,
-    // so titles like "Café" produce "Cafe.json" rather than "Caf.json"
-    const rawTitle = (level.course?.title || 'level').toString().trim();
+    // so titles like "Café" produce "Cafe.json" rather than "Caf.json".
+    // Show a toast if the original title had content but all characters were stripped.
+    const rawTitle = (level.course?.title || '').toString().trim();
     const asciiTitle = rawTitle.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const base = asciiTitle.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_\-]/g, '') || 'level';
+    if (rawTitle.length > 0 && base === 'level') {
+      env.showToast('Non-ASCII title — saving as level.json');
+    }
     const filename = `${base}.json`;
     try {
       saveLevelAsDownload(level, filename);
@@ -5386,15 +5399,18 @@ class LevelEditorImpl implements LevelEditor {
     this.showParCandidates = true;
 
     // Also compute a single-path debug preview for the best route so 'P' toggles still work
+    // L5-27: Build the terrain grid to derive per-cell sandAt/hillAt arrays from actual cell data
+    const { grid: terrainGrid } = buildGrid(this.editorLevelData, fair, cellSize);
+    const bestPath = candidates[bestIndex].path;
     this.pathPreview = {
       found: true,
-      pathCells: candidates[bestIndex].path,
+      pathCells: bestPath,
       worldPoints: candidates[bestIndex].worldPoints,
       cellSize,
       cols: Math.max(1, Math.ceil(fair.w / cellSize)),
       rows: Math.max(1, Math.ceil(fair.h / cellSize)),
-      sandAt: candidates[bestIndex].path.map(p => false),
-      hillAt: candidates[bestIndex].path.map(p => false)
+      sandAt: bestPath.map(p => !!(terrainGrid[p.r]?.[p.c]?.isSand)),
+      hillAt: bestPath.map(p => (terrainGrid[p.r]?.[p.c]?.hillStrength ?? 0) > 0)
     };
     this.showPathPreview = false; // prefer new overlay instead
 

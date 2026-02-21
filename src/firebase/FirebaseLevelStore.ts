@@ -64,7 +64,8 @@ export class FirebaseLevelStore {
   // Get all levels visible to players
   // Returns: public levels + ALL user-created levels (read-only for non-owners)
   // Editing/deleting is still permission-gated via canEditLevel()/canDeleteLevel().
-  async getAllLevels(currentUserId?: string): Promise<LevelEntry[]> {
+  // L5-22: Non-admin users only receive public levels and their own private levels.
+  async getAllLevels(currentUserId?: string, isAdmin = false): Promise<LevelEntry[]> {
     const allLevels: LevelEntry[] = [];
 
     try {
@@ -101,7 +102,15 @@ export class FirebaseLevelStore {
         }
       }
 
-      for (const level of userLevelsCombined) {
+      // L5-22: Filter user levels for non-admin users: only include public levels or
+      // levels that belong to the current user (own drafts).
+      const visibleUserLevels = isAdmin
+        ? userLevelsCombined
+        : userLevelsCombined.filter(level =>
+            level.isPublic || (currentUserId != null && level.authorId === currentUserId)
+          );
+
+      for (const level of visibleUserLevels) {
         if (!isLevel(level.data)) continue;
         allLevels.push({
           name: level.id,

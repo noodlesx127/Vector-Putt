@@ -202,7 +202,7 @@ export async function openLoadPicker(ctx: SaveLoadContext, env: EditorEnv): Prom
   let allEntries: FirebaseLevelEntry[] = [];
   try {
     if (isAdmin) {
-      allEntries = await firebaseLevelStore.getAllLevels(username);
+      allEntries = await firebaseLevelStore.getAllLevels(username, true);
     } else {
       const userLevels = await firebaseLevelStore.getUserLevels(username);
       const publicLevels = await firebaseLevelStore.getAllLevels(username);
@@ -254,10 +254,11 @@ export async function openLoadPicker(ctx: SaveLoadContext, env: EditorEnv): Prom
   }
 
   // Fallback: simple list flow with filters
+  // L5-23: Compare authorId (user ID) rather than author display name for ownership checks
   const myLevels = allEntries.filter(e =>
     (e.data?.meta?.authorId === username) || (!e.data?.meta?.authorId && e.author === username));
   const otherUserLevels = allEntries.filter(e =>
-    e.data?.meta?.authorId !== username && e.author !== username &&
+    e.data?.meta?.authorId !== username &&
     e.author !== 'Unknown' && e.author !== 'Dev');
   const devLevels = allEntries.filter(e =>
     e.author === 'Dev' || e.author === 'Unknown' ||

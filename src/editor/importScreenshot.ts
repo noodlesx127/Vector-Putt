@@ -186,8 +186,21 @@ function yieldToMain(): Promise<void> {
 }
 
 
+// L5-11: Module-level flag so callers can detect when the full-canvas fallback was used
+// and show the user a warning toast.
+let _lastImportUsedFallback = false;
+
+/** Returns true if the most recent call to importLevelFromScreenshot used the
+ *  full-canvas fallback because no green/fairway region was detected. */
+export function didLastImportUseFallback(): boolean {
+  return _lastImportUsedFallback;
+}
+
+
 // Public entry point with progressive processing (legacy auto-detection)
 export async function importLevelFromScreenshot(file: File, opts: ScreenshotImportOptions): Promise<LevelData | null> {
+  // L5-11: Reset the fallback flag for each new import
+  _lastImportUsedFallback = false;
   // Phase 1: File read & decode
   let img: HTMLImageElement;
   try {
@@ -234,6 +247,7 @@ export async function importLevelFromScreenshot(file: File, opts: ScreenshotImpo
     // L5-11: Distinguish "no green detected" (fallback) from a real detection
     if (!fairBB) {
       console.warn('importLevelFromScreenshot [contour]: no green/fairway region detected — using full-image fallback bounds');
+      _lastImportUsedFallback = true;
     }
     fairway = expandOrFallback(fairBB, canvas.width, canvas.height, 20);
     // L5-19: Validate expandOrFallback produced positive dimensions before continuing
@@ -581,8 +595,8 @@ export function expandOrFallback(bb: { x: number; y: number; w: number; h: numbe
   // Ensure a minimum margin to avoid clipping strokes later
   const x = Math.max(margin, bb.x);
   const y = Math.max(margin, bb.y);
-  const w = Math.min(W - x - margin, bb.w);
-  const h = Math.min(H - y - margin, bb.h);
+  const w = Math.max(1, Math.min(W - x - margin, bb.w));
+  const h = Math.max(1, Math.min(H - y - margin, bb.h));
   return { x, y, w, h };
 }
 
@@ -668,6 +682,9 @@ export function detectCup(imgData: ImageData, fair: { x: number; y: number; w: n
 }
 
 // Async contour tracing with periodic yielding to prevent UI blocking
+/** Maximum contour points to trace per blob — caps the safety counter to prevent
+ *  main-thread blocking on large or pathological images (L5-18). */
+const MAX_CONTOUR_POINTS = 10_000;
 export async function traceContoursAsync(mask: Uint8Array, width: number, height: number, minPixels: number): Promise<Array<Array<{ x: number; y: number }>>> {
   const visited = new Uint8Array(width * height);
   const contours: Array<Array<{ x: number; y: number }>> = [];
@@ -701,7 +718,7 @@ export async function traceContoursAsync(mask: Uint8Array, width: number, height
       let prevDir = 0; // previous direction index
       const contour: Array<{ x: number; y: number }> = [];
       // Cap safety counter to prevent main-thread blocking on large images
-      let safety = Math.min(width * height, 50_000);
+      let safety = Math.min(width * height, MAX_CONTOUR_POINTS);
       while (safety-- > 0) {
         contour.push({ x: cx, y: cy });
         visited[idx(cx, cy)] = 1;
@@ -756,7 +773,7 @@ export function traceContours(mask: Uint8Array, width: number, height: number, m
       let prevDir = 0; // previous direction index
       const contour: Array<{ x: number; y: number }> = [];
       // Cap safety counter to prevent main-thread blocking on large images
-      let safety = Math.min(width * height, 50_000);
+      let safety = Math.min(width * height, MAX_CONTOUR_POINTS);
       while (safety-- > 0) {
         contour.push({ x: cx, y: cy });
         visited[idx(cx, cy)] = 1;

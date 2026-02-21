@@ -68,10 +68,18 @@ function dilateMask(mask: Uint8Array, width: number, height: number, iterations:
 function polygonArea(flat: number[]): number {
   if (!Array.isArray(flat) || flat.length < 6) return 0;
   let area = 0;
+  // L5-07: If the array is already closed (last vertex == first vertex, as produced
+  // by flattenPoints), skip the final repeated vertex to avoid double-counting the
+  // closing edge when the modulo wrap would re-visit it.
   const n = flat.length;
-  for (let i = 0; i < n; i += 2) {
+  const isClosed =
+    n >= 4 &&
+    flat[0] === flat[n - 2] &&
+    flat[1] === flat[n - 1];
+  const len = isClosed ? n - 2 : n;
+  for (let i = 0; i < len; i += 2) {
     const x1 = flat[i], y1 = flat[i + 1];
-    const x2 = flat[(i + 2) % n], y2 = flat[(i + 3) % n];
+    const x2 = flat[(i + 2) % len], y2 = flat[(i + 3) % len];
     area += x1 * y2 - x2 * y1;
   }
   return Math.abs(area) * 0.5;
@@ -881,12 +889,18 @@ function isPerimeterPoly(flatPoints: number[], fair: { x: number; y: number; w: 
   const sidesNear = [nearLeft, nearRight, nearTop, nearBottom].filter(Boolean).length;
 
   // Area check (shoelace). Large area relative to fairway indicates a flood-fill risk.
-  // L5-08: Use modulo on both indices so the last edge wraps back to the first vertex.
+  // L5-07/L5-08: Account for closed arrays where last vertex == first vertex (as
+  // produced by flattenPoints) to avoid double-counting the closing edge.
   let area = 0;
   const n = flatPoints.length;
-  for (let i = 0; i < n; i += 2) {
+  const isClosed =
+    n >= 4 &&
+    flatPoints[0] === flatPoints[n - 2] &&
+    flatPoints[1] === flatPoints[n - 1];
+  const len = isClosed ? n - 2 : n;
+  for (let i = 0; i < len; i += 2) {
     const x1 = flatPoints[i], y1 = flatPoints[i + 1];
-    const x2 = flatPoints[(i + 2) % n], y2 = flatPoints[(i + 3) % n];
+    const x2 = flatPoints[(i + 2) % len], y2 = flatPoints[(i + 3) % len];
     area += x1 * y2 - x2 * y1;
   }
   const polyArea = Math.abs(area) * 0.5;

@@ -3,7 +3,11 @@
 This file tracks current focus, next steps, decisions, and planned work. Completed/Changed/Fixes are recorded in `CHANGELOG.md`.
 
 ## Current Focus (2026-02-20)
-- Firebase service layer bug sweep — all P1/E2/F3 confirmed bugs now resolved
+- importScreenshot.ts geometry bug fixes — shoelace algorithm corrected for closed polygon arrays
+
+## Progress (2026-02-20) — importScreenshot.ts geometry fixes
+- **L5-07 / L5-08 — Shoelace off-by-one in closed polygon arrays (FIXED)**: `flattenPoints` appends the first vertex at the end of every polygon array to ensure closure. The previous shoelace loops in `polygonArea` and `isPerimeterPoly` used `% n` modulo on the full array length, which caused the closing edge to be double-counted (the repeated vertex was included in the iteration range AND also wrapped around). Fixed both functions: before looping, detect whether the array is already closed (`flat[0] === flat[n-2] && flat[1] === flat[n-1]`) and if so loop over `n - 2` values (`len = isClosed ? n - 2 : n`). The modulo then wraps correctly from the last unique vertex back to the first. This gives correct area values for all polygon filtering logic (large-fill rejection, perimeter-poly detection). (`src/editor/importScreenshot.ts`)
+- All 196 tests pass; production build succeeds.
 
 ## Progress (2026-02-20)
 - **Bug Sweep — Firebase Service Layer (P1/E2/F3) — COMPLETE**: all confirmed bugs from the BUG_SWEEP.md phase-1/2/3 triage that target the Firebase service layer have been fixed and verified:

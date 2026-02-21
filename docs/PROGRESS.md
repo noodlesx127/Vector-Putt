@@ -2,8 +2,20 @@
 
 This file tracks current focus, next steps, decisions, and planned work. Completed/Changed/Fixes are recorded in `CHANGELOG.md`.
 
-## Current Focus (2026-02-20)
-- importScreenshot.ts geometry bug fixes — shoelace algorithm corrected for closed polygon arrays
+## Current Focus (2026-02-21)
+- Phase 5 logic/state-machine bugs and Phase 2 error-handling bugs — all fixed and committed
+
+## Progress (2026-02-21) — Level Editor bug fixes (L5-04/15/17/24/29/30, E2-04/05)
+
+- **L5-04 — Escape key does not clear pending Tee/Cup state (FIXED)**: The `Escape` handler in `editorKeyboard.ts` now explicitly sets `ctx.pendingTeeConfirm = false` and `ctx.pendingCupConfirm = false`, clearing the screenshot import state machine when the user cancels. The `KeyboardContext` interface and `_makeKbCtx` proxy in `levelEditor.ts` both expose matching getter/setter pairs for these properties. (`src/editor/editorKeyboard.ts`, `src/editor/levelEditor.ts`)
+- **L5-30 — Geometric division guards too coarse (FIXED)**: Replaced all `|| 1e-6` fallback denominators in the polygon ray-cast (`isPointInPolygon`) and segment projection (`projectDist`) helpers with explicit `Math.abs(denom) >= 1e-10` guards, matching the precision epsilon used elsewhere in the codebase. (`src/editor/levelEditor.ts`)
+- **L5-24 — Sequential toasts on screenshot import feel spammy (FIXED)**: The three consecutive `showToast` calls after screenshot import are now consolidated into one contextual message: `"Imported! Click to set Tee, then Cup"` or `"Imported! Click to set Tee position"` depending on whether a Cup was auto-detected. (`src/editor/levelEditor.ts`)
+- **L5-15 — Tee and Cup allowed to overlap (FIXED)**: `validateLevelData` in `filesystem.ts` now checks that `Math.hypot(cup.x - tee.x, cup.y - tee.y) >= 5` and pushes an error string if they are collocated. (`src/editor/filesystem.ts`)
+- **L5-17 — Tee/Cup/Post clamp ignores object radius (FIXED)**: `applyLevelDataFixups` updated so `clampPoint` accepts an optional radius `r` parameter; Tee is inset by `r=8`, Cup by `r=12`, and each Post by its own `o.r`. Guarantees objects remain fully inside the canvas after fixup. (`src/editor/filesystem.ts`)
+- **L5-29 — "Convert to Polygon" context menu missing oneWayWall target (FIXED)**: Added `hit.object.type === 'oneWayWall'` to the valid-target check in `handleContextMenuAction` so one-way walls can be converted to polygon form via right-click. (`src/editor/editorContextMenu.ts`)
+- **E2-04 — `labelForLevelId` crashes course creator on Firebase error (FIXED)**: Wrapped the Firebase `getAllLevels` call in `labelForLevelId` with a `try/catch` that returns the raw ID as a fallback, preventing a single bad lookup from aborting the entire Course Creator flow. (`src/editor/editorSaveLoad.ts`)
+- **E2-05 — `pickLevelFromAll` / course title resolution not error-guarded (FIXED)**: `pickLevelFromAll` now wraps `getAllLevels` in a full `try/catch (e: unknown)` with user-visible `showToast`. The parallel course-title resolution in `openCourseCreator` was switched from `Promise.all` to `Promise.allSettled` so a single failed title lookup does not crash the entire list. (`src/editor/editorSaveLoad.ts`)
+- All 196 tests pass; production build succeeds.
 
 ## Progress (2026-02-20) — importScreenshot.ts geometry fixes
 - **L5-07 / L5-08 — Shoelace off-by-one in closed polygon arrays (FIXED)**: `flattenPoints` appends the first vertex at the end of every polygon array to ensure closure. The previous shoelace loops in `polygonArea` and `isPerimeterPoly` used `% n` modulo on the full array length, which caused the closing edge to be double-counted (the repeated vertex was included in the iteration range AND also wrapped around). Fixed both functions: before looping, detect whether the array is already closed (`flat[0] === flat[n-2] && flat[1] === flat[n-1]`) and if so loop over `n - 2` values (`len = isClosed ? n - 2 : n`). The modulo then wraps correctly from the last unique vertex back to the first. This gives correct area values for all polygon filtering logic (large-fill rejection, perimeter-poly detection). (`src/editor/importScreenshot.ts`)

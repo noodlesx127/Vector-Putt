@@ -179,7 +179,7 @@ export function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
   ctx.fillText(`Player: ${username}`, metaX, metaY);
   metaY += 20;
   if (summaryMode === 'course') {
-    const elapsed = courseTimes.reduce((sum, t) => sum + (typeof t === 'number' ? t : 0), 0);
+    const elapsed = courseTimes.reduce<number>((sum, t) => sum + (typeof t === 'number' ? t : 0), 0);
     const durationText = elapsed > 0 ? `${Math.floor(elapsed / 60000)}m ${(Math.floor(elapsed / 1000) % 60).toString().padStart(2, '0')}s` : '—';
     ctx.fillText(`Course: ${courseInfo.title || 'Untitled Course'}`, metaX, metaY);
     metaY += 20;
@@ -242,8 +242,8 @@ export function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
       }
     }
 
-    const total = courseScores.reduce((a, b) => a + (b ?? 0), 0);
-    const parTotal = coursePars.reduce((a, b) => a + (b ?? 0), 0);
+    const total = courseScores.reduce<number>((a, b) => a + (b ?? 0), 0);
+    const parTotal = coursePars.reduce<number>((a, b) => a + (b ?? 0), 0);
     const totalDelta = total - parTotal;
     const totalDeltaText = totalDelta === 0 ? 'E' : (totalDelta > 0 ? `+${totalDelta}` : `${totalDelta}`);
     const totalColor = totalDelta === 0 ? '#ffffff' : (totalDelta > 0 ? '#ff9a9a' : '#9aff9a');
@@ -253,7 +253,7 @@ export function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
     summaryScrollOffset = 0;
     ctx.font = '18px system-ui, sans-serif';
     const s = courseScores[currentLevelIndex] ?? strokes;
-    const p = coursePars[currentLevelIndex] ?? courseInfo.par;
+    const p = coursePars[currentLevelIndex] ?? courseInfo.par ?? 0;
     const d = s - p;
     const deltaText = d === 0 ? 'Even Par' : (d > 0 ? `${d} Over` : `${Math.abs(d)} Under`);
     const color = d === 0 ? '#ffffff' : (d > 0 ? '#ff9a9a' : '#9aff9a');

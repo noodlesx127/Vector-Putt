@@ -145,8 +145,70 @@ import {
   validateLevelSchema,
 } from './LevelAdapter.js';
 
+import {
+  type UiOverlayKind,
+  type UiToast,
+  type UiListItem,
+  type UiOverlayState,
+  type OverlayHotspot,
+  type CourseSelectHotspot,
+  initOverlayManager,
+  isOverlayActive,
+  showUiToast,
+  showUiConfirm,
+  showUiPrompt,
+  showUiMetadataForm,
+  showUiList,
+  showUiDnDList,
+  showUiCourseEditor,
+  showUiCourseCreator,
+  showUiLoadLevels,
+  showUiImportReview,
+  showAnnotateScreenshot,
+  handleOverlayKey,
+  handleOverlayMouseDown,
+  handleOverlayMouseMove,
+  handleOverlayMouseUp,
+  swallowOverlayKey,
+  getUiOverlay,
+  setUiOverlay,
+  getUiToasts,
+  setUiToasts,
+  getOverlayHotspots,
+  setOverlayHotspots,
+  getCourseSelectHotspots,
+  setCourseSelectHotspots,
+} from './OverlayManager.js';
+
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
+
+// Level management state for the admin level management panel
+type LevelManagementEntry = {
+  id: string;
+  title: string;
+  author: string;
+  authorId?: string;
+  lastModified?: number;
+  data: any;
+};
+
+type LevelManagementHotspot = {
+  kind: "levelItem" | "delete" | "back";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  levelId?: string;
+};
+
+let levelManagementState = {
+  levels: [] as LevelManagementEntry[],
+  selectedLevelIndex: -1,
+  scrollOffset: 0,
+};
+
+let levelManagementHotspots: LevelManagementHotspot[] = [];
 
 // Dev detection helper — uses import.meta.env.DEV directly so Vite can
 // dead-code-eliminate dev-only paths in production bundles (G4-13).
@@ -200,124 +262,9 @@ function newLevelId(): string {
 }
 
 // ------------------------------
-// In-Game Modal Overlay System
-// ------------------------------
-type UiOverlayKind = 'none' | 'toast' | 'confirm' | 'prompt' | 'list' | 'dndList' | 'courseEditor' | 'courseCreator' | 'metadata' | 'loadLevels' | 'importReview' | 'annotateScreenshot';
-type UiToast = { id: number; message: string; expiresAt: number };
-type UiListItem = { id?: string; label: string; value?: any; disabled?: boolean };
-type UiOverlayState = {
-  kind: UiOverlayKind;
-  title?: string;
-  message?: string;
-  // Shared positioning and dragging
-  posX?: number;
-  posY?: number;
-  // Drag state (internal)
-  dragActive?: boolean;
-  dragOffsetX?: number;
-  dragOffsetY?: number;
-  // Prompt
-  inputText?: string;
-  inputPlaceholder?: string;
-  // List
-  listItems?: UiListItem[];
-  listIndex?: number;
-  // DnD List (internal)
-  dndDragIndex?: number;
-  dndTargetIndex?: number;
-  dndPointerY?: number;
-  dndScroll?: number;
-  // Course Editor
-  courseData?: {
-    id: string;
-    title: string;
-    levelIds: string[];
-    levelTitles: string[];
-  };
-  courseEditingTitle?: boolean;
-  courseNewTitle?: string;
-  selectedLevelIndex?: number;
-  scrollOffset?: number;
-  dragState?: {
-    dragIndex: number;
-    startY: number;
-    currentY: number;
-    isDragging: boolean;
-    targetIndex?: number;
-  } | null;
-  // Course Creator
-  courseList?: Array<{ id: string; title: string; levelIds: string[]; levelTitles: string[] }>;
-  selectedCourseIndex?: number;
-  courseScrollOffset?: number;
-  // Import Review overlay
-  imageData?: ImageData;
-  thresholds?: any;
-  fairway?: { x: number; y: number; w: number; h: number };
-  gridSize?: number;
-  canvas?: { width: number; height: number };
-  currentPolys?: { wallsPoly: Array<{ points: number[] }>; sandPoly: Array<{ points: number[] }>; waterPoly: Array<{ points: number[] }> };
-  previewPolys?: { wallsPoly: Array<{ points: number[] }>; sandPoly: Array<{ points: number[] }>; waterPoly: Array<{ points: number[] }> };
-  showWalls?: boolean;
-  showSand?: boolean;
-  showWater?: boolean;
-  // Load Levels overlay state
-  loadLevels?: Array<{ id: string; title: string; author: string; source: 'built-in' | 'cloud' | 'local'; data: any; lastModified?: number }>; 
-  loadFilter?: 'all' | 'built-in' | 'user' | 'local' | 'cloud';
-  loadSearch?: string;
-  loadSearchFocus?: boolean;
-  hoverFilter?: 'all' | 'built-in' | 'user' | 'local' | 'cloud' | null;
-  hoverLevelIndex?: number | null;
-  hoverBtn?: 'load' | 'play' | 'cancel' | null;
-  hoverSearch?: boolean;
-  // DnD overlay hovers
-  hoverDnDIndex?: number | null;
-  hoverDnDBtn?: 'save' | 'cancel' | null;
-  // Resolution
-  resolve?: (value: any) => void;
-  reject?: (reason?: any) => void;
-  cancelable?: boolean;
-  // Metadata form fields
-  metaTitle?: string;
-  metaAuthor?: string;
-  metaPar?: string; // keep as string while editing
-  metaDescription?: string;
-  metaTags?: string; // comma-separated while editing
-  metaFocus?: 'title' | 'author' | 'par' | 'description' | 'tags' | 'none';
-  // Annotation overlay
-  annotationImage?: HTMLImageElement;
-  annotationCanvas?: HTMLCanvasElement;
-  annotationData?: AnnotationData;
-  currentTool?: 'select' | 'walls' | 'water' | 'sand' | 'hills' | 'posts' | 'fairway' | 'tee' | 'cup';
-  isDrawing?: boolean;
-  currentPath?: Array<{ x: number; y: number }>;
-  selectedItem?: { type: string; index: number } | null;
-  selectedPoint?: { itemType: string; itemIndex: number; pointIndex: number } | null;
-  // Annotation canvas rendering cache (populated during draw, consumed by mouse handler)
-  canvasInfo?: { x: number; y: number; w: number; h: number; scale: number };
-  // Import Review rendering cache (populated during draw)
-  imageCanvas?: HTMLCanvasElement;
-  // Import Review: timestamp of last threshold recompute
-  lastRecomputeAt?: number;
-  // Prompt overlay custom label
-  okLabel?: string;
-};
+// [M1] Overlay types and state → src/OverlayManager.ts
 
-let uiOverlay: UiOverlayState = { kind: 'none' };
-let uiToasts: UiToast[] = [];
-let toastCounter = 0;
-
-function isOverlayActive(): boolean { return uiOverlay.kind !== 'none'; }
-
-function showUiToast(message: string, durationMs = 2200): void {
-  const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
-  uiToasts.push({ id: ++toastCounter, message, expiresAt: now + durationMs });
-}
-
-function showUiConfirm(message: string, title = 'Confirm'): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
-    uiOverlay = { kind: 'confirm', title, message, resolve, cancelable: true };
-  });
-}
+// [M1] isOverlayActive, showUiToast, showUiConfirm → src/OverlayManager.ts
 
 function formatLeaderboardTime(timeMs?: number): string {
   if (typeof timeMs !== 'number' || !Number.isFinite(timeMs) || timeMs <= 0) return '';
@@ -395,1101 +342,18 @@ function drawLeaderboardPanel(
   return panelHeight;
 }
 
-// Annotation overlay: allows manual tracing of level elements
-export async function showAnnotateScreenshot(file: File, opts: AnnotationOptions): Promise<Level | null> {
-  return new Promise(async (resolve) => {
-    try {
-      // Load and prepare image
-      const img = new Image();
-      const url = URL.createObjectURL(file);
-      
-      img.onload = () => {
-        URL.revokeObjectURL(url);
-        
-        // Create annotation canvas
-        const canvas = document.createElement('canvas');
-        const maxSize = Math.min(window.innerWidth * 0.8, window.innerHeight * 0.8);
-        const scale = Math.min(maxSize / img.width, maxSize / img.height);
-        
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-        
-        const ctx = canvas.getContext('2d')!;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        
-        // Initialize annotation state
-        const annotationData: AnnotationData = {
-          walls: [],
-          water: [],
-          sand: [],
-          hills: [],
-          posts: [],
-          fairway: undefined,
-          tee: undefined,
-          cup: undefined
-        };
-        
-        uiOverlay = {
-          kind: 'annotateScreenshot',
-          title: 'Annotate Screenshot',
-          annotationImage: img,
-          annotationCanvas: canvas,
-          annotationData,
-          currentTool: 'walls',
-          isDrawing: false,
-          currentPath: [],
-          undoStack: [],
-          resolve: (result) => {
-            if (result) {
-              // Convert annotations to level using new import function
-              try {
-                const normOpts = {
-                  ...opts,
-                  sourceWidth: canvas.width,
-                  sourceHeight: canvas.height
-                } as any;
-                const level = importLevelFromAnnotations(result, normOpts);
-                resolve(level);
-              } catch (err) {
-                console.error('Failed to import from annotations:', err);
-                resolve(null);
-              }
-            } else {
-              resolve(null);
-            }
-          }
-        } as UiOverlayState;
-      };
-      
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        resolve(null);
-      };
-      
-      img.src = url;
-    } catch (e) {
-      console.error('Failed to show annotation overlay:', e);
-      resolve(null);
-    }
-  });
-}
+// [M1] Annotation & show* overlay functions → src/OverlayManager.ts
 
-// Import Review overlay: allows reviewing detected polys and optionally clearing categories.
-async function showUiImportReview(init: {
-  imageData: ImageData;
-  thresholds: any;
-  fairway: { x: number; y: number; w: number; h: number };
-  gridSize: number;
-  canvas: { width: number; height: number };
-  currentPolys: { wallsPoly: Array<{ points: number[] }>; sandPoly: Array<{ points: number[] }>; waterPoly: Array<{ points: number[] }> };
-}): Promise<{ thresholds: any; polys: { wallsPoly: Array<{ points: number[] }>; sandPoly: Array<{ points: number[] }>; waterPoly: Array<{ points: number[] }> } } | null> {
-  return new Promise(async (resolve) => {
-    // Seed overlay state and eagerly compute an initial preview so Accept works even if user never hits Recompute
-    const state: any = {
-      kind: 'importReview',
-      title: 'Import Review',
-      ...init,
-      clearWalls: false,
-      clearSand: false,
-      clearWater: false,
-      loosenClicks: 0,
-      resolve
-    };
-    try {
-      if (!state.previewPolys && state.imageData && state.thresholds && state.fairway) {
-        state.previewPolys = await computePolysFromThresholds(
-          state.imageData,
-          state.fairway,
-          state.thresholds,
-          Math.max(2, state.gridSize || 20),
-          (state.canvas?.width) || state.imageData.width,
-          (state.canvas?.height) || state.imageData.height
-        );
-      }
-    } catch {}
-    uiOverlay = state as UiOverlayState;
-  });
-}
+// [M1] handleOverlayKey, swallowOverlayKey → src/OverlayManager.ts
 
-function showUiPrompt(message: string, def = '', title = 'Input'): Promise<string | null> {
-  return new Promise<string | null>((resolve) => {
-    uiOverlay = { kind: 'prompt', title, message, inputText: def, cancelable: true, resolve };
-  });
-}
+// [M1] OverlayHotspot, CourseSelectHotspot types & state → src/OverlayManager.ts
 
-// Metadata form overlay
-function showUiMetadataForm(init: { title: string; author: string; par: string; description?: string; tags?: string }, dialogTitle = 'Metadata') {
-  return new Promise<{ title: string; author: string; par: string; description: string; tags: string } | null>((resolve) => {
-    uiOverlay = {
-      kind: 'metadata',
-      title: dialogTitle,
-      metaTitle: init.title ?? '',
-      metaAuthor: init.author ?? '',
-      metaPar: init.par ?? '3',
-      metaDescription: init.description ?? '',
-      metaTags: init.tags ?? '',
-      metaFocus: 'title',
-      cancelable: true,
-      resolve
-    } as any;
-  });
-}
+// [M1] handleOverlayMouseDown → src/OverlayManager.ts
 
-function showUiList(title: string, items: UiListItem[], startIndex = 0): Promise<UiListItem | null> {
-  return new Promise<UiListItem | null>((resolve) => {
-    const idx = Math.max(0, Math.min(items.length - 1, startIndex));
-    uiOverlay = { kind: 'list', title, listItems: items, listIndex: idx, cancelable: true, resolve };
-  });
-}
-
-// Draggable, scrollable list with explicit Save/Cancel used by Course Creator
-function showUiDnDList(title: string, items: UiListItem[]): Promise<UiListItem[] | null> {
-  return new Promise<UiListItem[] | null>((resolve) => {
-    // Clone items to avoid mutating caller's array until Save
-    const cloned = items.map(it => ({ ...it }));
-    uiOverlay = { kind: 'dndList', title, listItems: cloned, dndScroll: 0, listIndex: 0, cancelable: true, resolve };
-  });
-}
-
-function showUiCourseEditor(courseData: { id: string; title: string; levelIds: string[]; levelTitles: string[] }): Promise<{ action: string; courseData?: any } | null> {
-  return new Promise<{ action: string; courseData?: any } | null>((resolve) => {
-    uiOverlay = {
-      kind: 'courseEditor',
-      title: `Edit Course: ${courseData.title}`,
-      courseData: { ...courseData },
-      courseEditingTitle: false,
-      courseNewTitle: courseData.title,
-      selectedLevelIndex: -1,
-      scrollOffset: 0,
-      dragState: null,
-      cancelable: true,
-      resolve
-    };
-  });
-}
-
-function showUiCourseCreator(courseList: Array<{ id: string; title: string; levelIds: string[]; levelTitles: string[] }>): Promise<{ action: string; courseData?: any } | null> {
-  return new Promise<{ action: string; courseData?: any } | null>((resolve) => {
-    uiOverlay = {
-      kind: 'courseCreator',
-      title: 'Course Creator',
-      courseList: [...courseList],
-      selectedCourseIndex: -1,
-      courseScrollOffset: 0,
-      cancelable: true,
-      resolve
-    };
-  });
-}
-
-// Overlay input handling
-function handleOverlayKey(e: KeyboardEvent): void {
-  if (!isOverlayActive()) return;
-  try { e.preventDefault(); } catch {}
-  try { e.stopPropagation(); } catch {}
-  try { e.stopImmediatePropagation(); } catch {}
-  const k = uiOverlay.kind;
-  if (k === 'confirm') {
-    if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') { uiOverlay.resolve?.(true); uiOverlay = { kind: 'none' }; return; }
-    if (e.code === 'Escape') { uiOverlay.resolve?.(false); uiOverlay = { kind: 'none' }; return; }
-  } else if (k === 'prompt') {
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') { uiOverlay.resolve?.(uiOverlay.inputText ?? ''); uiOverlay = { kind: 'none' }; return; }
-    if (e.code === 'Escape') { uiOverlay.resolve?.(null); uiOverlay = { kind: 'none' }; return; }
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
-      uiOverlay.inputText = (uiOverlay.inputText ?? '') + e.key;
-      return;
-    }
-    if (e.code === 'Backspace') {
-      const t = (uiOverlay.inputText ?? '');
-      uiOverlay.inputText = t.slice(0, Math.max(0, t.length - 1));
-      return;
-    }
-  } else if (k === 'annotateScreenshot') {
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-      // Complete current polygon
-      if (uiOverlay.isDrawing && uiOverlay.currentPath && uiOverlay.currentPath.length >= 3) {
-        const tool = uiOverlay.currentTool || 'walls';
-        const data = uiOverlay.annotationData;
-        if (data) {
-          const polygon = { points: [...uiOverlay.currentPath] };
-          
-          if (tool === 'walls') {
-            data.walls.push(polygon);
-          } else if (tool === 'water') {
-            data.water.push(polygon);
-          } else if (tool === 'sand') {
-            data.sand.push(polygon);
-          } else if (tool === 'hills') {
-            data.hills.push({ ...polygon, direction: 0 });
-          } else if (tool === 'fairway') {
-            data.fairway = polygon;
-          }
-        }
-        
-        // Reset drawing state
-        uiOverlay.isDrawing = false;
-        uiOverlay.currentPath = [];
-      }
-      return;
-    }
-    if (e.code === 'Escape') {
-      if (uiOverlay.isDrawing) {
-        // Cancel current polygon
-        uiOverlay.isDrawing = false;
-        uiOverlay.currentPath = [];
-      } else if (uiOverlay.selectedItem) {
-        // Clear selection
-        uiOverlay.selectedItem = null;
-      } else {
-        // Cancel entire annotation
-        uiOverlay.resolve?.(null);
-        uiOverlay = { kind: 'none' };
-      }
-      return;
-    }
-    if (e.code === 'Delete' || e.code === 'Backspace') {
-      // Delete selected item
-      const selected = uiOverlay.selectedItem;
-      const data = uiOverlay.annotationData;
-      if (selected && data) {
-        if (selected.type === 'posts') {
-          data.posts.splice(selected.index, 1);
-        } else if (selected.type === 'tee') {
-          data.tee = undefined;
-        } else if (selected.type === 'cup') {
-          data.cup = undefined;
-        } else if (selected.type === 'fairway') {
-          data.fairway = undefined;
-        } else if (selected.type === 'walls') {
-          data.walls.splice(selected.index, 1);
-        } else if (selected.type === 'water') {
-          data.water.splice(selected.index, 1);
-        } else if (selected.type === 'sand') {
-          data.sand.splice(selected.index, 1);
-        } else if (selected.type === 'hills') {
-          data.hills.splice(selected.index, 1);
-        }
-        uiOverlay.selectedItem = null; // Clear selection after deletion
-      }
-      return;
-    }
-  } else if (k === 'list') {
-    const items = uiOverlay.listItems ?? [];
-    if (e.code === 'ArrowDown') { uiOverlay.listIndex = Math.min(items.length - 1, (uiOverlay.listIndex ?? 0) + 1); return; }
-    if (e.code === 'ArrowUp') { uiOverlay.listIndex = Math.max(0, (uiOverlay.listIndex ?? 0) - 1); return; }
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-      const idx = uiOverlay.listIndex ?? 0;
-      uiOverlay.resolve?.(items[idx] ?? null); uiOverlay = { kind: 'none' }; return;
-    }
-    if (e.code === 'Escape') { uiOverlay.resolve?.(null); uiOverlay = { kind: 'none' }; return; }
-  } else if (k === 'metadata') {
-    if (e.code === 'Escape') { uiOverlay.resolve?.(null); uiOverlay = { kind: 'none' }; return; }
-    if (e.code === 'Tab') {
-      const order: Array<typeof uiOverlay.metaFocus> = ['title','author','par','description','tags'];
-      const idx = order.indexOf(uiOverlay.metaFocus || 'title');
-      const next = (idx + 1) % order.length;
-      uiOverlay.metaFocus = order[next];
-      return;
-    }
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-      uiOverlay.resolve?.({
-        title: uiOverlay.metaTitle || '',
-        author: uiOverlay.metaAuthor || '',
-        par: uiOverlay.metaPar || '3',
-        description: uiOverlay.metaDescription || '',
-        tags: uiOverlay.metaTags || ''
-      });
-      uiOverlay = { kind: 'none' };
-      return;
-    }
-    // Text input into the focused field
-    const key = e.key;
-    if (key && key.length === 1 && !e.ctrlKey && !e.metaKey) {
-      const f = uiOverlay.metaFocus || 'title';
-      if (f === 'title') uiOverlay.metaTitle = (uiOverlay.metaTitle || '') + key;
-      else if (f === 'author') uiOverlay.metaAuthor = (uiOverlay.metaAuthor || '') + key;
-      else if (f === 'par') uiOverlay.metaPar = (uiOverlay.metaPar || '') + key;
-      else if (f === 'description') uiOverlay.metaDescription = (uiOverlay.metaDescription || '') + key;
-      else if (f === 'tags') uiOverlay.metaTags = (uiOverlay.metaTags || '') + key;
-      return;
-    }
-    if (e.code === 'Backspace') {
-      const f = uiOverlay.metaFocus || 'title';
-      const rm1 = (s?: string) => (s ?? '').slice(0, Math.max(0, (s ?? '').length - 1));
-      if (f === 'title') uiOverlay.metaTitle = rm1(uiOverlay.metaTitle);
-      else if (f === 'author') uiOverlay.metaAuthor = rm1(uiOverlay.metaAuthor);
-      else if (f === 'par') uiOverlay.metaPar = rm1(uiOverlay.metaPar);
-      else if (f === 'description') uiOverlay.metaDescription = rm1(uiOverlay.metaDescription);
-      else if (f === 'tags') uiOverlay.metaTags = rm1(uiOverlay.metaTags);
-      return;
-    }
-  } else if (k === 'loadLevels') {
-    // Keyboard handling for Load Levels overlay
-    const items = uiOverlay.loadLevels ?? [];
-    // Recompute filtered list to keep keyboard navigation consistent with UI
-    const active = uiOverlay.loadFilter || 'all';
-    const bySource = items.filter((it) => (active === 'all') ? true : it.source === active);
-    const query = (uiOverlay.loadSearch || '').toLowerCase().trim();
-    const filtered = query ? bySource.filter((it) => {
-      const t = (it.title || '').toLowerCase();
-      const a = (it.author || '').toLowerCase();
-      return t.includes(query) || a.includes(query);
-    }) : bySource;
-    if (uiOverlay.loadSearchFocus) {
-      if (e.code === 'Escape') { uiOverlay.loadSearchFocus = false; return; }
-      if (e.code === 'Enter' || e.code === 'NumpadEnter') { /* keep focus but do not close */ return; }
-      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) { uiOverlay.loadSearch = (uiOverlay.loadSearch || '') + e.key; return; }
-      if (e.code === 'Backspace') { const t = uiOverlay.loadSearch || ''; uiOverlay.loadSearch = t.slice(0, Math.max(0, t.length - 1)); return; }
-      return;
-    }
-    // Arrow navigation and quick load
-    if (e.code === 'ArrowDown') { uiOverlay.selectedLevelIndex = Math.min(filtered.length - 1, (uiOverlay.selectedLevelIndex ?? 0) + 1); return; }
-    if (e.code === 'ArrowUp') { uiOverlay.selectedLevelIndex = Math.max(0, (uiOverlay.selectedLevelIndex ?? 0) - 1); return; }
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') { const idx = Math.max(0, Math.min(filtered.length - 1, uiOverlay.selectedLevelIndex ?? 0)); uiOverlay.resolve?.(filtered[idx] ?? null); uiOverlay = { kind: 'none' }; return; }
-    if (e.code === 'Escape') { uiOverlay.resolve?.(null); uiOverlay = { kind: 'none' }; return; }
-  } else if (k === 'courseEditor') {
-    if (uiOverlay.courseEditingTitle) {
-      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-        uiOverlay.courseEditingTitle = false;
-        if (uiOverlay.courseData && uiOverlay.courseNewTitle) {
-          uiOverlay.courseData.title = uiOverlay.courseNewTitle;
-          uiOverlay.title = `Edit Course: ${uiOverlay.courseNewTitle}`;
-        }
-        return;
-      }
-      if (e.code === 'Escape') {
-        uiOverlay.courseEditingTitle = false;
-        uiOverlay.courseNewTitle = uiOverlay.courseData?.title || '';
-        return;
-      }
-      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
-        uiOverlay.courseNewTitle = (uiOverlay.courseNewTitle || '') + e.key;
-        return;
-      }
-      if (e.code === 'Backspace') {
-        const t = (uiOverlay.courseNewTitle || '');
-        uiOverlay.courseNewTitle = t.slice(0, Math.max(0, t.length - 1));
-        return;
-      }
-    } else {
-      const levels = uiOverlay.courseData?.levelIds || [];
-      if (e.code === 'ArrowDown') {
-        const newIndex = Math.min(levels.length - 1, (uiOverlay.selectedLevelIndex ?? -1) + 1);
-        uiOverlay.selectedLevelIndex = newIndex;
-        // Auto-scroll to keep selection visible
-        const rowHeight = 40;
-        const maxVisibleRows = Math.floor((Math.min(600, HEIGHT - 120) - 200) / rowHeight);
-        const scrollOffset = uiOverlay.scrollOffset ?? 0;
-        if (newIndex >= scrollOffset + maxVisibleRows) {
-          uiOverlay.scrollOffset = newIndex - maxVisibleRows + 1;
-        }
-        return;
-      }
-      if (e.code === 'ArrowUp') {
-        const newIndex = Math.max(-1, (uiOverlay.selectedLevelIndex ?? -1) - 1);
-        uiOverlay.selectedLevelIndex = newIndex;
-        // Auto-scroll to keep selection visible
-        const scrollOffset = uiOverlay.scrollOffset ?? 0;
-        if (newIndex >= 0 && newIndex < scrollOffset) {
-          uiOverlay.scrollOffset = newIndex;
-        }
-        return;
-      }
-      if (e.code === 'Escape') {
-        uiOverlay.resolve?.(null);
-        uiOverlay = { kind: 'none' };
-        return;
-      }
-    }
-  } else if (k === 'courseCreator') {
-    const courses = uiOverlay.courseList || [];
-    if (e.code === 'ArrowDown') {
-      const newIndex = Math.min(courses.length, (uiOverlay.selectedCourseIndex ?? -1) + 1); // Allow selecting "New Course"
-      uiOverlay.selectedCourseIndex = newIndex;
-      // Auto-scroll to keep selection visible
-      const rowHeight = 40;
-      const maxVisibleRows = Math.floor((Math.min(600, HEIGHT - 120) - 200) / rowHeight);
-      const scrollOffset = uiOverlay.courseScrollOffset ?? 0;
-      if (newIndex >= scrollOffset + maxVisibleRows) {
-        uiOverlay.courseScrollOffset = newIndex - maxVisibleRows + 1;
-      }
-      return;
-    }
-    if (e.code === 'ArrowUp') {
-      const newIndex = Math.max(-1, (uiOverlay.selectedCourseIndex ?? -1) - 1);
-      uiOverlay.selectedCourseIndex = newIndex;
-      // Auto-scroll to keep selection visible
-      const scrollOffset = uiOverlay.courseScrollOffset ?? 0;
-      if (newIndex >= 0 && newIndex < scrollOffset) {
-        uiOverlay.courseScrollOffset = newIndex;
-      }
-      return;
-    }
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-      const idx = uiOverlay.selectedCourseIndex ?? -1;
-      if (idx === courses.length) {
-        // "New Course" selected
-        uiOverlay.resolve?.({ action: 'newCourse' });
-        uiOverlay = { kind: 'none' };
-      } else if (idx >= 0 && idx < courses.length) {
-        // Existing course selected
-        uiOverlay.resolve?.({ action: 'editCourse', courseData: courses[idx] });
-        uiOverlay = { kind: 'none' };
-      }
-      return;
-    }
-    if (e.code === 'Escape') {
-      uiOverlay.resolve?.(null);
-      uiOverlay = { kind: 'none' };
-      return;
-    }
-  } else if (k === 'dndList') {
-    const items = uiOverlay.listItems ?? [];
-    if (e.code === 'ArrowDown') { uiOverlay.listIndex = Math.min(items.length - 1, (uiOverlay.listIndex ?? 0) + 1); return; }
-    if (e.code === 'ArrowUp') { uiOverlay.listIndex = Math.max(0, (uiOverlay.listIndex ?? 0) - 1); return; }
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-      // Save
-      uiOverlay.resolve?.(items);
-      uiOverlay = { kind: 'none' };
-      return;
-    }
-    if (e.code === 'Escape') { uiOverlay.resolve?.(null); uiOverlay = { kind: 'none' }; return; }
-  }
-}
-// handleOverlayKey is called via handleGlobalKeyDown (registered once at bottom of file)
-
-// Swallow keyup/keypress when an overlay is active so other global handlers don't fire
-function swallowOverlayKey(e: KeyboardEvent): void {
-  if (!isOverlayActive()) return;
-  try { e.preventDefault(); } catch {}
-  try { e.stopPropagation(); } catch {}
-  try { e.stopImmediatePropagation(); } catch {}
-}
-// Capture phase to intercept before other listeners
-window.addEventListener('keyup', swallowOverlayKey, true);
-window.addEventListener('keypress', swallowOverlayKey as any, true);
-document.addEventListener('keypress', swallowOverlayKey as any, true);
-try { canvas.addEventListener('keypress', swallowOverlayKey as any, true); } catch {}
-
-type OverlayHotspot = { kind: 'btn' | 'listItem' | 'input' | 'drag' | 'levelItem' | 'canvas'; index?: number; action?: string; id?: string; x: number; y: number; w: number; h: number };
-let overlayHotspots: OverlayHotspot[] = [];
-
-// Course Select hotspots
-type CourseSelectHotspot = { kind: 'courseItem' | 'btn'; index?: number; action?: string; x: number; y: number; w: number; h: number };
-let courseSelectHotspots: CourseSelectHotspot[] = [];
-
-function handleOverlayMouseDown(e: MouseEvent): void {
-  if (!isOverlayActive()) return;
-  // Swallow clicks when an overlay is active so underlying UI doesn't receive them
-  try { e.preventDefault(); } catch {}
-  try { e.stopPropagation(); } catch {}
-  const p = worldFromEvent(e);
-  for (const hs of overlayHotspots) {
-    if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) {
-      if (uiOverlay.kind === 'confirm' && hs.kind === 'btn') {
-        const isOk = hs.index === 0; // 0: OK, 1: Cancel
-        uiOverlay.resolve?.(!!isOk);
-        uiOverlay = { kind: 'none' };
-        return;
-      }
-      if (uiOverlay.kind === 'prompt') {
-        if (hs.kind === 'btn') {
-          const isOk = hs.index === 0;
-          uiOverlay.resolve?.(isOk ? (uiOverlay.inputText ?? '') : null);
-          uiOverlay = { kind: 'none' };
-          return;
-        }
-        if (hs.kind === 'input') {
-          // focusing is implicit; typing handled by key handler
-          return;
-        }
-      }
-      if (uiOverlay.kind === 'importReview') {
-        if (hs.kind === 'btn') {
-          const a = hs.action || '';
-          const applyToggle = (key: 'showWalls'|'showSand'|'showWater') => { uiOverlay[key] = !(uiOverlay[key] !== false); };
-          const nudgeThresholds = (looser: boolean) => {
-            const t = uiOverlay.thresholds || buildDefaultThresholds();
-            const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-            const clamp360 = (v: number) => Math.max(0, Math.min(360, v));
-            // Slightly larger nudge so users see an effect per click
-            const dH = looser ? 12 : -12;
-            const dS = looser ? 0.05 : -0.05;
-            const dV = looser ? 0.05 : -0.05;
-            // Fairway
-            t.fairway.hMin = clamp360(t.fairway.hMin - dH);
-            t.fairway.hMax = clamp360(t.fairway.hMax + dH);
-            t.fairway.sMin = clamp01(t.fairway.sMin - dS);
-            t.fairway.vMin = clamp01(t.fairway.vMin - dV);
-            // Water
-            t.water.hMin = clamp360(t.water.hMin - dH);
-            t.water.hMax = clamp360(t.water.hMax + dH);
-            t.water.sMin = clamp01(t.water.sMin - dS);
-            t.water.vMin = clamp01(t.water.vMin - dV);
-            // Sand
-            t.sand.hMin = clamp360(t.sand.hMin - dH);
-            t.sand.hMax = clamp360(t.sand.hMax + dH);
-            t.sand.sMin = clamp01(t.sand.sMin - dS);
-            t.sand.vMin = clamp01(t.sand.vMin - dV);
-            // Walls (gray/low sat high val)
-            t.walls.sMax = clamp01(t.walls.sMax + (looser ? dS : -dS));
-            t.walls.vMin = clamp01(t.walls.vMin - dV);
-            uiOverlay.thresholds = t;
-          };
-          const recompute = async () => {
-            try {
-              const img: ImageData | undefined = uiOverlay.imageData;
-              if (!img) return;
-              const fair = uiOverlay.fairway || { x: 0, y: 0, w: img.width, h: img.height };
-              const grid = uiOverlay.gridSize || 20;
-              const cw = uiOverlay.canvas?.width || img.width;
-              const ch = uiOverlay.canvas?.height || img.height;
-              if (uiOverlay.thresholds) {
-                uiOverlay.previewPolys = await computePolysFromThresholds(img, fair, uiOverlay.thresholds, grid, cw, ch);
-              }
-              uiOverlay.lastRecomputeAt = (typeof performance !== 'undefined') ? performance.now() : Date.now();
-            } catch {}
-          };
-          if (a === 'toggle_walls') { applyToggle('showWalls'); return; }
-          if (a === 'toggle_sand') { applyToggle('showSand'); return; }
-          if (a === 'toggle_water') { applyToggle('showWater'); return; }
-          if (a === 'looser') { nudgeThresholds(true); recompute().catch(console.error); return; }
-          if (a === 'stricter') { nudgeThresholds(false); recompute().catch(console.error); return; }
-          if (a === 'recompute') { recompute().catch(console.error); return; }
-          if (a === 'accept') {
-            const polys0 = (uiOverlay.previewPolys || uiOverlay.currentPolys) || { wallsPoly: [], sandPoly: [], waterPoly: [] };
-            // Honor visibility toggles: if a layer is hidden in the review, exclude it on Accept
-            const polys = {
-              wallsPoly: (uiOverlay.showWalls === false) ? [] : (polys0.wallsPoly || []),
-              sandPoly:  (uiOverlay.showSand  === false) ? [] : (polys0.sandPoly  || []),
-              waterPoly: (uiOverlay.showWater === false) ? [] : (polys0.waterPoly || [])
-            };
-            uiOverlay.resolve?.({ thresholds: uiOverlay.thresholds, polys });
-            uiOverlay = { kind: 'none' } as any;
-            return;
-          }
-          if (a === 'cancel') {
-            uiOverlay.resolve?.(null);
-            uiOverlay = { kind: 'none' } as any;
-            return;
-          }
-        }
-        return;
-      }
-      if (uiOverlay.kind === 'annotateScreenshot') {
-        if (hs.kind === 'btn') {
-          const action = hs.action || '';
-          if (action.startsWith('tool_')) {
-            // Tool selection
-            const tool = action.replace('tool_', '') as any;
-            uiOverlay.currentTool = tool;
-            return;
-          }
-          if (action === 'clear_all') {
-            // Clear all annotations
-            if (uiOverlay.annotationData) {
-              uiOverlay.annotationData = {
-                walls: [], water: [], sand: [], hills: [], posts: [],
-                fairway: undefined, tee: undefined, cup: undefined
-              };
-            }
-            // Also cancel any current drawing and clear selection
-            uiOverlay.isDrawing = false;
-            uiOverlay.currentPath = [];
-            uiOverlay.selectedItem = null;
-            return;
-          }
-          if (action === 'delete_selected') {
-            // Delete the selected item
-            const selected = uiOverlay.selectedItem;
-            const data = uiOverlay.annotationData;
-            if (selected && data) {
-              if (selected.type === 'posts') {
-                data.posts.splice(selected.index, 1);
-              } else if (selected.type === 'tee') {
-                data.tee = undefined;
-              } else if (selected.type === 'cup') {
-                data.cup = undefined;
-              } else if (selected.type === 'fairway') {
-                data.fairway = undefined;
-              } else if (selected.type === 'walls') {
-                data.walls.splice(selected.index, 1);
-              } else if (selected.type === 'water') {
-                data.water.splice(selected.index, 1);
-              } else if (selected.type === 'sand') {
-                data.sand.splice(selected.index, 1);
-              } else if (selected.type === 'hills') {
-                data.hills.splice(selected.index, 1);
-              }
-              uiOverlay.selectedItem = null; // Clear selection after deletion
-            }
-            return;
-          }
-          if (action === 'accept') {
-            // Accept annotations and create level
-            const annotationData = uiOverlay.annotationData || {
-              walls: [], water: [], sand: [], hills: [], posts: [],
-              fairway: undefined, tee: undefined, cup: undefined
-            };
-            uiOverlay.resolve?.(annotationData);
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-          if (action === 'cancel') {
-            // Cancel annotation
-            uiOverlay.resolve?.(null);
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-        }
-        if (hs.kind === 'canvas') {
-          // Canvas interaction functionality
-          const tool = uiOverlay.currentTool || 'walls';
-          const canvasInfo = uiOverlay.canvasInfo;
-          if (!canvasInfo) return;
-          
-          // Convert screen coordinates to image coordinates
-          const p = worldFromEvent(e);
-          const canvasX = (p.x - canvasInfo.x) / canvasInfo.scale;
-          const canvasY = (p.y - canvasInfo.y) / canvasInfo.scale;
-          
-          // Ensure we have annotation data
-          if (!uiOverlay.annotationData) {
-            uiOverlay.annotationData = {
-              walls: [], water: [], sand: [], hills: [], posts: [],
-              fairway: undefined, tee: undefined, cup: undefined
-            };
-          }
-          
-          const data = uiOverlay.annotationData;
-          
-          if (tool === 'select') {
-            // Selection mode - use improved selection logic from importScreenshot module
-            const selected = findAnnotationAtPoint(data, canvasX, canvasY, 10);
-            
-            if (selected) {
-              uiOverlay.selectedItem = selected;
-            } else {
-              uiOverlay.selectedItem = null;
-            }
-            
-          } else {
-            // Drawing mode - existing functionality
-            if (tool === 'tee') {
-              // Single click to place tee
-              data.tee = { x: canvasX, y: canvasY, r: 8 };
-            } else if (tool === 'cup') {
-              // Single click to place cup
-              data.cup = { x: canvasX, y: canvasY, r: 12 };
-            } else if (tool === 'posts') {
-              // Single click to place post
-              data.posts.push({ x: canvasX, y: canvasY, r: 6 });
-            } else {
-              // Polygon tools (walls, water, sand, hills, fairway)
-              if (!uiOverlay.isDrawing) {
-                // Start new polygon
-                uiOverlay.isDrawing = true;
-                uiOverlay.currentPath = [{ x: canvasX, y: canvasY }];
-              } else {
-                // Add point to current polygon
-                if (uiOverlay.currentPath) {
-                  uiOverlay.currentPath.push({ x: canvasX, y: canvasY });
-                }
-              }
-            }
-          }
-          return;
-        }
-        return;
-      }
-      if (uiOverlay.kind === 'list') {
-        if (hs.kind === 'listItem' && typeof hs.index === 'number') {
-          const items = uiOverlay.listItems ?? [];
-          const item = items[hs.index];
-          if (item && !item.disabled) {
-            uiOverlay.resolve?.(item);
-            uiOverlay = { kind: 'none' };
-          }
-          return;
-        }
-        if (hs.kind === 'btn') {
-          // Cancel button
-          uiOverlay.resolve?.(null);
-          uiOverlay = { kind: 'none' };
-          return;
-        }
-      }
-      if (uiOverlay.kind === 'dndList') {
-        if (hs.kind === 'listItem' && typeof hs.index === 'number') {
-          // Begin drag for this item
-          uiOverlay.dndDragIndex = hs.index;
-          uiOverlay.dndPointerY = p.y;
-          uiOverlay.dndTargetIndex = hs.index;
-          return;
-        }
-        if (hs.kind === 'btn' && typeof hs.index === 'number') {
-          const isSave = hs.index === 0; // 0: Save, 1: Cancel
-          if (isSave) {
-            uiOverlay.resolve?.(uiOverlay.listItems ?? []);
-          } else {
-            uiOverlay.resolve?.(null);
-          }
-          uiOverlay = { kind: 'none' };
-          return;
-        }
-      }
-      if (uiOverlay.kind === 'metadata') {
-        if (hs.kind === 'btn' && typeof hs.index === 'number') {
-          const isSave = hs.index === 0; // 0: Save, 1: Cancel
-          if (isSave) {
-            uiOverlay.resolve?.({
-              title: uiOverlay.metaTitle || '',
-              author: uiOverlay.metaAuthor || '',
-              par: uiOverlay.metaPar || '3',
-              description: uiOverlay.metaDescription || '',
-              tags: uiOverlay.metaTags || ''
-            });
-          } else {
-            uiOverlay.resolve?.(null);
-          }
-          uiOverlay = { kind: 'none' };
-          return;
-        }
-        if (hs.kind === 'input' && typeof hs.index === 'number') {
-          const order = ['title','author','par','description','tags'] as const;
-          const idx = Math.max(0, Math.min(order.length - 1, hs.index));
-          uiOverlay.metaFocus = order[idx];
-          return;
-        }
-      }
-      if (uiOverlay.kind === 'courseEditor') {
-        if (hs.kind === 'btn') {
-          const action = hs.action || '';
-          if (action === 'renameCourse') {
-            uiOverlay.courseEditingTitle = true;
-            return;
-          }
-          if (action === 'addLevel') {
-            uiOverlay.resolve?.({ action: 'addLevel', courseData: uiOverlay.courseData });
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-          if (action === 'removeLevel') {
-            const idx = uiOverlay.selectedLevelIndex ?? -1;
-            if (idx >= 0) {
-              uiOverlay.resolve?.({ action: 'removeLevel', levelIndex: idx, courseData: uiOverlay.courseData });
-              uiOverlay = { kind: 'none' };
-            }
-            return;
-          }
-          if (action === 'deleteCourse') {
-            uiOverlay.resolve?.({ action: 'deleteCourse', courseData: uiOverlay.courseData });
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-          if (action === 'save') {
-            uiOverlay.resolve?.({ action: 'save', courseData: uiOverlay.courseData });
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-          if (action === 'cancel') {
-            uiOverlay.resolve?.({ action: 'cancel' });
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-        }
-        if (hs.kind === 'levelItem' && typeof hs.index === 'number') {
-          uiOverlay.selectedLevelIndex = hs.index;
-          // Start drag state for reordering
-          uiOverlay.dragState = {
-            dragIndex: hs.index,
-            startY: e.clientY,
-            currentY: e.clientY,
-            isDragging: false
-          };
-          return;
-        }
-      }
-      if (uiOverlay.kind === 'courseCreator') {
-        if (hs.kind === 'btn') {
-          const action = hs.action || '';
-          if (action === 'newCourse') {
-            uiOverlay.resolve?.({ action: 'newCourse' });
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-          if (action === 'editCourse') {
-            const idx = uiOverlay.selectedCourseIndex ?? -1;
-            const courses = uiOverlay.courseList || [];
-            if (idx >= 0 && idx < courses.length) {
-              uiOverlay.resolve?.({ action: 'editCourse', courseData: courses[idx] });
-              uiOverlay = { kind: 'none' };
-            }
-            return;
-          }
-          if (action === 'deleteCourse') {
-            const idx = uiOverlay.selectedCourseIndex ?? -1;
-            const courses = uiOverlay.courseList || [];
-            if (idx >= 0 && idx < courses.length) {
-              uiOverlay.resolve?.({ action: 'deleteCourse', courseData: courses[idx] });
-              uiOverlay = { kind: 'none' };
-            }
-            return;
-          }
-          if (action === 'cancel') {
-            uiOverlay.resolve?.(null);
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-        }
-        if (hs.kind === 'listItem' && typeof hs.index === 'number') {
-          uiOverlay.selectedCourseIndex = hs.index;
-          return;
-        }
-      }
-      if (uiOverlay.kind === 'loadLevels') {
-        // Click into search field
-        if (hs.kind === 'input' && hs.id === 'loadSearch') {
-          uiOverlay.loadSearchFocus = true;
-          return;
-        }
-        // Clicking elsewhere clears search focus
-        uiOverlay.loadSearchFocus = false;
-        if (hs.kind === 'btn') {
-          const action = hs.action || '';
-          if (action.startsWith('filter_')) {
-            const f = action.replace('filter_', '') as any;
-            uiOverlay.loadFilter = f;
-            // Reset scrolling and selection when filter changes
-            uiOverlay.scrollOffset = 0;
-            uiOverlay.selectedLevelIndex = 0;
-            return;
-          }
-          if (action === 'load') {
-            const all = uiOverlay.loadLevels ?? [];
-            // Recompute filtered in click path
-            const active = uiOverlay.loadFilter || 'all';
-            const bySource = all.filter((it) => (active === 'all') ? true : it.source === active);
-            const query = (uiOverlay.loadSearch || '').toLowerCase().trim();
-            const filtered = query ? bySource.filter((it) => {
-              const t = (it.title || '').toLowerCase();
-              const a = (it.author || '').toLowerCase();
-              return t.includes(query) || a.includes(query);
-            }) : bySource;
-            const idx = Math.max(0, Math.min(filtered.length - 1, uiOverlay.selectedLevelIndex ?? 0));
-            uiOverlay.resolve?.(filtered[idx] ?? null);
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-          if (action === 'play') {
-            const all = uiOverlay.loadLevels ?? [];
-            const active = uiOverlay.loadFilter || 'all';
-            const bySource = all.filter((it) => (active === 'all') ? true : it.source === active);
-            const query = (uiOverlay.loadSearch || '').toLowerCase().trim();
-            const filtered = query ? bySource.filter((it) => {
-              const t = (it.title || '').toLowerCase();
-              const a = (it.author || '').toLowerCase();
-              return t.includes(query) || a.includes(query);
-            }) : bySource;
-            const idx = Math.max(0, Math.min(filtered.length - 1, uiOverlay.selectedLevelIndex ?? 0));
-            const sel = filtered[idx];
-            if (sel && sel.data) {
-              (async () => {
-                try {
-                  await loadLevelFromData(sel.data);
-                  showUiToast(`Playing: ${sel.title} by ${sel.author}`);
-                } catch (err) {
-                  console.error('Quick Play failed:', err);
-                  showUiToast('Failed to play level');
-                }
-              })();
-            }
-            // Resolve with null to close promise for any awaiting caller
-            uiOverlay.resolve?.(null);
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-          if (action === 'cancel') {
-            uiOverlay.resolve?.(null);
-            uiOverlay = { kind: 'none' };
-            return;
-          }
-        }
-        if (hs.kind === 'levelItem' && typeof hs.index === 'number') {
-          uiOverlay.selectedLevelIndex = hs.index;
-          return;
-        }
-      }
-      // Drag start (title bar)
-      if (hs.kind === 'drag') {
-        uiOverlay.dragActive = true;
-        uiOverlay.dragOffsetX = p.x - hs.x;
-        uiOverlay.dragOffsetY = p.y - hs.y;
-        // Initialize position if not set
-        if (typeof uiOverlay.posX !== 'number') uiOverlay.posX = hs.x;
-        if (typeof uiOverlay.posY !== 'number') uiOverlay.posY = hs.y;
-        return;
-      }
-    }
-  }
-}
-// Ensure overlay clicks are handled before underlying UI by using capture phase
-canvas.addEventListener('mousedown', handleOverlayMouseDown, { capture: true });
-canvas.addEventListener('mousemove', handleOverlayMouseMove, { capture: true });
-
-function handleOverlayMouseMove(e: MouseEvent): void {
-  if (!isOverlayActive()) return;
-  try { e.preventDefault(); } catch {}
-  try { e.stopPropagation(); } catch {}
-  const p = worldFromEvent(e);
-  // Overlay panel dragging
-  if (uiOverlay.dragActive) {
-    const panelW = Math.min(640, WIDTH - 80);
-    const margin = 20;
-    let px = p.x - (uiOverlay.dragOffsetX ?? 0);
-    let py = p.y - (uiOverlay.dragOffsetY ?? 0);
-    px = Math.max(margin, Math.min(WIDTH - panelW - margin, px));
-    py = Math.max(margin, Math.min(HEIGHT - 120, py));
-    uiOverlay.posX = px;
-    uiOverlay.posY = py;
-  }
-  // DnD list dragging logic
-  if (uiOverlay.kind === 'dndList' && typeof uiOverlay.dndDragIndex === 'number') {
-    uiOverlay.dndPointerY = p.y;
-    // Determine target index by inspecting visible listItem hotspots
-    let target: number | null = null;
-    for (const hs of overlayHotspots) {
-      if (hs.kind === 'listItem') {
-        const mid = hs.y + hs.h / 2;
-        if (p.y < mid && p.y >= hs.y - 2 && p.y <= hs.y + hs.h + 2) {
-          target = Math.max(0, (hs.index ?? 0));
-          break;
-        }
-        if (p.y >= mid && p.y <= hs.y + hs.h + 6) {
-          target = Math.min((uiOverlay.listItems?.length ?? 1), (hs.index ?? 0) + 1);
-        }
-      }
-    }
-    if (target !== null) uiOverlay.dndTargetIndex = target;
-  }
-  // Overlay hover tracking (loadLevels, dndList)
-  if (uiOverlay.kind === 'loadLevels') {
-    uiOverlay.hoverFilter = undefined;
-    uiOverlay.hoverSearch = false;
-    uiOverlay.hoverLevelIndex = undefined;
-    uiOverlay.hoverBtn = undefined;
-    for (const hs of overlayHotspots) {
-      if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) {
-        if (hs.kind === 'btn' && (hs.action || '').startsWith('filter_')) {
-          const filt = (hs.action || '').replace('filter_', '') as 'all' | 'built-in' | 'user' | 'local' | 'cloud';
-          uiOverlay.hoverFilter = filt;
-        } else if (hs.kind === 'input' && hs.id === 'loadSearch') {
-          uiOverlay.hoverSearch = true;
-        } else if (hs.kind === 'levelItem' && typeof hs.index === 'number') {
-          uiOverlay.hoverLevelIndex = hs.index;
-        } else if (hs.kind === 'btn') {
-          const a = hs.action || '';
-          if (a === 'load' || a === 'play' || a === 'cancel') uiOverlay.hoverBtn = a as any;
-        }
-        break;
-      }
-    }
-  } else if (uiOverlay.kind === 'dndList') {
-    uiOverlay.hoverDnDIndex = undefined;
-    uiOverlay.hoverDnDBtn = undefined;
-    for (const hs of overlayHotspots) {
-      if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) {
-        if (hs.kind === 'listItem' && typeof hs.index === 'number') {
-          uiOverlay.hoverDnDIndex = hs.index;
-        }
-        if (hs.kind === 'btn' && typeof hs.index === 'number') {
-          uiOverlay.hoverDnDBtn = hs.index === 0 ? 'save' : 'cancel';
-        }
-        break;
-      }
-    }
-  }
-  // Course Editor drag-and-drop logic
-  if (uiOverlay.kind === 'courseEditor' && uiOverlay.dragState) {
-    const dragState = uiOverlay.dragState;
-    dragState.currentY = e.clientY;
-    const dragDistance = Math.abs(dragState.currentY - dragState.startY);
-    if (dragDistance > 5 && !dragState.isDragging) {
-      dragState.isDragging = true;
-    }
-    if (dragState.isDragging) {
-      // Determine target index by inspecting visible levelItem hotspots
-      let target: number | null = null;
-      for (const hs of overlayHotspots) {
-        if (hs.kind === 'levelItem') {
-          const mid = hs.y + hs.h / 2;
-          if (p.y < mid && p.y >= hs.y - 2 && p.y <= hs.y + hs.h + 2) {
-            target = Math.max(0, (hs.index ?? 0));
-            break;
-          }
-          if (p.y >= mid && p.y <= hs.y + hs.h + 6) {
-            const levels = uiOverlay.courseData?.levelIds || [];
-            target = Math.min(levels.length, (hs.index ?? 0) + 1);
-          }
-        }
-      }
-      if (target !== null && target !== dragState.dragIndex) {
-        dragState.targetIndex = target;
-      }
-    }
-  }
-}
+// [M1] handleOverlayMouseMove → src/OverlayManager.ts
 
 
-function handleOverlayMouseUp(e: MouseEvent): void {
-  if (!isOverlayActive()) return;
-  try { e.preventDefault(); } catch {}
-  try { e.stopPropagation(); } catch {}
-  if (uiOverlay.dragActive) {
-    uiOverlay.dragActive = false;
-  }
-  if (uiOverlay.kind === 'dndList' && typeof uiOverlay.dndDragIndex === 'number') {
-    const from = uiOverlay.dndDragIndex;
-    let to = typeof uiOverlay.dndTargetIndex === 'number' ? uiOverlay.dndTargetIndex : from;
-    const items = uiOverlay.listItems ?? [];
-    if (to < 0) to = 0;
-    if (to > items.length) to = items.length;
-    if (from !== to && items.length > 0) {
-      const copy = items.slice();
-      const [moved] = copy.splice(from, 1);
-      copy.splice(to > from ? to - 1 : to, 0, moved);
-      uiOverlay.listItems = copy;
-    }
-    uiOverlay.dndDragIndex = undefined;
-    uiOverlay.dndTargetIndex = undefined;
-    uiOverlay.dndPointerY = undefined;
-  }
-  // Course Editor drag-and-drop completion
-  if (uiOverlay.kind === 'courseEditor' && uiOverlay.dragState) {
-    const dragState = uiOverlay.dragState;
-    if (dragState.isDragging && typeof dragState.targetIndex === 'number') {
-      const from = dragState.dragIndex;
-      const to = dragState.targetIndex;
-      const courseData = uiOverlay.courseData;
-      if (courseData && from !== to) {
-        // Reorder level IDs and titles
-        const levelIds = [...courseData.levelIds];
-        const levelTitles = [...courseData.levelTitles];
-        const [movedId] = levelIds.splice(from, 1);
-        const [movedTitle] = levelTitles.splice(from, 1);
-        const insertIndex = to > from ? to - 1 : to;
-        levelIds.splice(insertIndex, 0, movedId);
-        levelTitles.splice(insertIndex, 0, movedTitle);
-        courseData.levelIds = levelIds;
-        courseData.levelTitles = levelTitles;
-        // Update selected index to follow the moved item
-        uiOverlay.selectedLevelIndex = insertIndex;
-      }
-    }
-    uiOverlay.dragState = null;
-  }
-}
-canvas.addEventListener('mouseup', handleOverlayMouseUp, { capture: true });
+// [M1] handleOverlayMouseUp → src/OverlayManager.ts
 
 
 // Load levels from Firebase for Load Levels overlay
@@ -1520,25 +384,7 @@ async function loadLevelsFromFirebase(): Promise<Array<{ id: string; title: stri
   }
 }
 
-// Show Load Levels overlay
-function showUiLoadLevels(levels: Array<{ id: string; title: string; author: string; source: 'built-in' | 'cloud' | 'local'; data: any; lastModified?: number }>): Promise<any> {
-  return new Promise((resolve) => {
-    uiOverlay = {
-      kind: 'loadLevels',
-      title: 'Load Levels',
-      loadLevels: levels,
-      loadFilter: 'all',
-      selectedLevelIndex: 0,
-      loadSearch: '',
-      loadSearchFocus: false,
-      hoverFilter: null,
-      hoverLevelIndex: null,
-      hoverBtn: null,
-      hoverSearch: false,
-      resolve
-    };
-  });
-}
+// [M1] showUiLoadLevels → src/OverlayManager.ts
 
 // (removed accidental LevelEditorEnv type/init block)
 
@@ -1760,6 +606,15 @@ initSummaryScreen({
   setHoleRecorded: (v) => { holeRecorded = v; },
   clearSummaryTimer: () => { if (summaryTimer !== null) { clearTimeout(summaryTimer); summaryTimer = null; } },
   setSingleLevelMode: (v) => { singleLevelMode = v; },
+});
+
+// Initialize Overlay Manager module with dependencies
+initOverlayManager({
+  getWIDTH: () => WIDTH,
+  getHEIGHT: () => HEIGHT,
+  worldFromEvent,
+  getCanvas: () => canvas,
+  loadLevelFromData,
 });
 // User profile and scores now loaded through Firebase during initialization
 // Initialize Firebase services (async); fall back gracefully if it fails
@@ -3300,20 +2155,20 @@ canvas.addEventListener('mousedown', (e) => {
   // Handle Course Select interactions
   if (gameState === 'course') {
     // Check for course item clicks
-    for (const hs of courseSelectHotspots) {
+    for (const hs of getCourseSelectHotspots()) {
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) {
         if (hs.kind === 'courseItem' && typeof hs.index === 'number') {
           courseSelectState.selectedCourseIndex = hs.index;
           // Show confirmation before loading course
           const course = courseSelectState.courses[hs.index];
           if (course) {
-            uiOverlay = {
+            setUiOverlay({
               kind: 'confirm',
               title: 'Load Course',
               message: `Load "${course.title}" (${course.levelCount} levels)?`,
               cancelable: true,
               resolve: (confirmed) => {
-                uiOverlay = { kind: 'none' };
+                setUiOverlay({ kind: 'none' });
                 if (confirmed) {
                   if (course.type === 'dev') {
                     void startDevCourseFromFirebase();
@@ -3322,7 +2177,7 @@ canvas.addEventListener('mousedown', (e) => {
                   }
                 }
               }
-            };
+            });
           }
           return;
         }
@@ -3339,13 +2194,13 @@ canvas.addEventListener('mousedown', (e) => {
           if (hs.action === 'playSelectedCourse') {
             const c = courseSelectState.courses[courseSelectState.selectedCourseIndex];
             if (!c) return;
-            uiOverlay = {
+            setUiOverlay({
               kind: 'confirm',
               title: 'Load Course',
               message: `Load "${c.title}" (${c.levelCount} levels)?`,
               cancelable: true,
               resolve: (confirmed) => {
-                uiOverlay = { kind: 'none' };
+                setUiOverlay({ kind: 'none' });
                 if (confirmed) {
                   if (c.type === 'dev') {
                     void startDevCourseFromFirebase();
@@ -3354,7 +2209,7 @@ canvas.addEventListener('mousedown', (e) => {
                   }
                 }
               }
-            };
+            });
             return;
           }
           if (hs.action === 'courseCreator' && getUserProfile().role === 'admin') {
@@ -3384,10 +2239,10 @@ canvas.addEventListener('mousedown', (e) => {
           const sel = filteredUserLevelsList[selectedUserLevelIndex];
           if (!sel) return;
           if (hs.action === 'play') {
-            uiOverlay = {
+            setUiOverlay({
               kind: 'confirm', title: 'Load Level', message: `Load "${sel.name}" by ${sel.author || 'Unknown'}?`, cancelable: true,
-              resolve: (ok) => { uiOverlay = { kind: 'none' }; if (ok) void playUserLevel(sel); }
-            };
+              resolve: (ok) => { setUiOverlay({ kind: 'none' }); if (ok) void playUserLevel(sel); }
+            });
             return;
           }
           if (hs.action === 'edit') {
@@ -3805,7 +2660,7 @@ canvas.addEventListener('mousedown', (e) => {
     for (const hs of usersUiHotspots) {
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) {
         if (!firebaseReady) { showUiToast('Firebase services are not ready yet.'); return; }
-        if (uiOverlay.kind !== 'none') return; // swallow clicks under overlays
+        if (getUiOverlay().kind !== 'none') return; // swallow clicks under overlays
         try {
           switch (hs.kind) {
             case 'back':
@@ -4044,7 +2899,7 @@ canvas.addEventListener('mousemove', (e) => {
   if (gameState === 'course') {
     // Check for hover over course items and buttons
     let hovering = false;
-    for (const hs of courseSelectHotspots) {
+    for (const hs of getCourseSelectHotspots()) {
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) {
         hovering = true;
         break;
@@ -4172,7 +3027,7 @@ canvas.addEventListener('mousemove', (e) => {
   // Course Select hover feedback
   if ((gameState as GameState) === 'course') {
     let over = false; hoverCourseAction = null;
-    for (const hs of courseSelectHotspots) {
+    for (const hs of getCourseSelectHotspots()) {
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) { over = true; hoverCourseAction = hs.action || null; break; }
     }
     canvas.style.cursor = over ? 'pointer' : 'default';
@@ -4339,50 +3194,50 @@ canvas.addEventListener('click', (e) => {
 function handleCanvasWheel(e: WheelEvent): void {
   // --- Overlay branch (highest priority, mirrors former handleOverlayWheel) ---
   if (isOverlayActive()) {
-    if (uiOverlay.kind === 'dndList') {
+    if (getUiOverlay().kind === 'dndList') {
       try { e.preventDefault(); } catch {}
       try { e.stopPropagation(); } catch {}
       const scrollDelta = e.deltaY > 0 ? 1 : -1;
-      const items = uiOverlay.listItems ?? [];
+      const items = getUiOverlay().listItems ?? [];
       const maxScroll = Math.max(0, items.length - 8);
-      uiOverlay.dndScroll = Math.max(0, Math.min(maxScroll, (uiOverlay.dndScroll ?? 0) + scrollDelta));
+      getUiOverlay().dndScroll = Math.max(0, Math.min(maxScroll, (getUiOverlay().dndScroll ?? 0) + scrollDelta));
       return;
     }
-    if (uiOverlay.kind === 'courseEditor') {
+    if (getUiOverlay().kind === 'courseEditor') {
       try { e.preventDefault(); } catch {}
       try { e.stopPropagation(); } catch {}
       const scrollDelta = e.deltaY > 0 ? 1 : -1;
-      const levels = uiOverlay.courseData?.levelIds || [];
+      const levels = getUiOverlay().courseData?.levelIds || [];
       const rowHeight = 40;
       const listHeight = Math.min(600, HEIGHT - 120) - 200;
       const maxVisibleRows = Math.floor(listHeight / rowHeight);
       const maxScroll = Math.max(0, levels.length - maxVisibleRows);
-      uiOverlay.scrollOffset = Math.max(0, Math.min(maxScroll, (uiOverlay.scrollOffset ?? 0) + scrollDelta));
+      getUiOverlay().scrollOffset = Math.max(0, Math.min(maxScroll, (getUiOverlay().scrollOffset ?? 0) + scrollDelta));
       return;
     }
-    if (uiOverlay.kind === 'courseCreator') {
+    if (getUiOverlay().kind === 'courseCreator') {
       try { e.preventDefault(); } catch {}
       try { e.stopPropagation(); } catch {}
       const scrollDelta = e.deltaY > 0 ? 1 : -1;
-      const courses = uiOverlay.courseList || [];
+      const courses = getUiOverlay().courseList || [];
       const totalItems = courses.length + 1;
       const rowHeight = 40;
       const listHeight = Math.min(600, HEIGHT - 120) - 200;
       const maxVisibleRows = Math.floor(listHeight / rowHeight);
       const maxScroll = Math.max(0, totalItems - maxVisibleRows);
-      uiOverlay.courseScrollOffset = Math.max(0, Math.min(maxScroll, (uiOverlay.courseScrollOffset ?? 0) + scrollDelta));
+      getUiOverlay().courseScrollOffset = Math.max(0, Math.min(maxScroll, (getUiOverlay().courseScrollOffset ?? 0) + scrollDelta));
       return;
     }
-    if (uiOverlay.kind === 'loadLevels') {
+    if (getUiOverlay().kind === 'loadLevels') {
       try { e.preventDefault(); } catch {}
       try { e.stopPropagation(); } catch {}
       const scrollDelta = e.deltaY > 0 ? 1 : -1;
-      const all = uiOverlay.loadLevels ?? [];
+      const all = getUiOverlay().loadLevels ?? [];
       const rowH = 34;
       const listH = Math.min(600, HEIGHT - 120) - 200;
       const maxRows = Math.max(1, Math.floor(listH / rowH));
-      const active = uiOverlay.loadFilter || 'all';
-      const query = (uiOverlay.loadSearch || '').toLowerCase().trim();
+      const active = getUiOverlay().loadFilter || 'all';
+      const query = (getUiOverlay().loadSearch || '').toLowerCase().trim();
       const bySource = all.filter(it => (active === 'all') ? true : it.source === active);
       const filteredLen = query
         ? bySource.filter(it => (
@@ -4391,7 +3246,7 @@ function handleCanvasWheel(e: WheelEvent): void {
           )).length
         : bySource.length;
       const maxScroll = Math.max(0, filteredLen - maxRows);
-      uiOverlay.scrollOffset = Math.max(0, Math.min(maxScroll, (uiOverlay.scrollOffset ?? 0) + scrollDelta));
+      getUiOverlay().scrollOffset = Math.max(0, Math.min(maxScroll, (getUiOverlay().scrollOffset ?? 0) + scrollDelta));
       return;
     }
     // No scrollable overlay — nothing to do.
@@ -4641,7 +3496,7 @@ function handleAdminUsersShortcut(e: KeyboardEvent): void {
 // Users Admin: inline search typing handler
 function handleUsersSearchKey(e: KeyboardEvent): void {
   if (gameState !== 'users' || !usersSearchActive) return;
-  if (uiOverlay.kind !== 'none') return; // don't type while overlays active
+  if (getUiOverlay().kind !== 'none') return; // don't type while overlays active
   const key = (e.key || '');
   const ctrlLike = e.ctrlKey || e.metaKey || e.altKey;
   let s = usersState.search || '';
@@ -5940,7 +4795,7 @@ function draw(): void {
       
       ctx.font = '12px system-ui, sans-serif';
       ctx.fillStyle = '#cccccc';
-      ctx.fillText(`by ${level.author} • ${new Date(level.lastModified).toLocaleDateString()}`, listX + 10, itemY + 26);
+      ctx.fillText(`by ${level.author} • ${new Date(level.lastModified || 0).toLocaleDateString()}`, listX + 10, itemY + 26);
       
       // Delete button
       const delBtnW = 60, delBtnH = 24;
@@ -6185,7 +5040,7 @@ function draw(): void {
   }
   // Course Select screen - redesigned to match Course Editor UI
   if (gameState === 'course') {
-    courseSelectHotspots = [];
+    setCourseSelectHotspots([]);
     
     // Panel dimensions matching Course Editor
     const panelW = Math.min(800, WIDTH - 80);
@@ -6278,7 +5133,7 @@ function draw(): void {
       ctx.fillText(courseText, rowX + 12, rowY + (rowHeight - 2) / 2);
       
       // Add hotspot for course selection
-      courseSelectHotspots.push({ kind: 'courseItem', index: actualIndex, x: rowX, y: rowY, w: rowW, h: rowHeight - 2 });
+      getCourseSelectHotspots().push({ kind: 'courseItem', index: actualIndex, x: rowX, y: rowY, w: rowW, h: rowHeight - 2 });
     }
     // Right preview/metadata panel
     const rightX = listX + listW + pad;
@@ -6329,7 +5184,7 @@ function draw(): void {
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(btnX, btnY, btnW, btnH);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '16px system-ui, sans-serif';
       ctx.fillText('Play Course', btnX + btnW/2, btnY + btnH/2 + 0.5);
-      courseSelectHotspots.push({ kind: 'btn', action: 'playSelectedCourse', x: btnX, y: btnY, w: btnW, h: btnH });
+      getCourseSelectHotspots().push({ kind: 'btn', action: 'playSelectedCourse', x: btnX, y: btnY, w: btnW, h: btnH });
     } else {
       ctx.font = '14px system-ui, sans-serif'; ctx.fillText('No course selected', rightX + 12, rightY + 36);
     }
@@ -6353,7 +5208,7 @@ function draw(): void {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('User Made Levels', userLevelsX + userLevelsBtnW / 2, buttonY + buttonH / 2);
-    courseSelectHotspots.push({ kind: 'btn', action: 'userLevels', x: userLevelsX, y: buttonY, w: userLevelsBtnW, h: buttonH });
+    getCourseSelectHotspots().push({ kind: 'btn', action: 'userLevels', x: userLevelsX, y: buttonY, w: userLevelsBtnW, h: buttonH });
     
     // Course Creator button (for admin users, left of User Made Levels)
     let backX = userLevelsX - buttonGap;
@@ -6369,7 +5224,7 @@ function draw(): void {
       ctx.strokeRect(creatorX + 0.5, buttonY + 0.5, creatorBtnW - 1, buttonH - 1);
       ctx.fillStyle = '#ffffff';
       ctx.fillText('Course Creator', creatorX + creatorBtnW / 2, buttonY + buttonH / 2);
-      courseSelectHotspots.push({ kind: 'btn', action: 'courseCreator', x: creatorX, y: buttonY, w: creatorBtnW, h: buttonH });
+      getCourseSelectHotspots().push({ kind: 'btn', action: 'courseCreator', x: creatorX, y: buttonY, w: creatorBtnW, h: buttonH });
       
       backX = creatorX - buttonGap;
     }
@@ -6386,7 +5241,7 @@ function draw(): void {
     ctx.strokeRect(backX + 0.5, buttonY + 0.5, backBtnW - 1, buttonH - 1);
     ctx.fillStyle = '#ffffff';
     ctx.fillText('Back', backX + backBtnW / 2, buttonY + buttonH / 2);
-    courseSelectHotspots.push({ kind: 'btn', action: 'back', x: backX, y: buttonY, w: backBtnW, h: buttonH });
+    getCourseSelectHotspots().push({ kind: 'btn', action: 'back', x: backX, y: buttonY, w: backBtnW, h: buttonH });
     
     // Version bottom-left
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
@@ -7681,9 +6536,9 @@ function renderGlobalOverlays(): void {
   // Draw toasts (top-right stack) and cull expired
   {
     const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
-    uiToasts = uiToasts.filter(t => t.expiresAt > now);
+    setUiToasts(getUiToasts().filter(t => t.expiresAt > now));
     let ty = 12;
-    for (const t of uiToasts) {
+    for (const t of getUiToasts()) {
       const padX = 12, padY = 8, boxH = 24;
       ctx.font = '14px system-ui, sans-serif';
       const textW = Math.min(WIDTH - 40, ctx.measureText(t.message).width);
@@ -7704,8 +6559,8 @@ function renderGlobalOverlays(): void {
   }
 
   // Modal overlays (confirm, prompt, list, dndList)
-  if (isOverlayActive() && uiOverlay.kind !== 'toast') {
-    overlayHotspots = [];
+  if (isOverlayActive() && getUiOverlay().kind !== 'toast') {
+    setOverlayHotspots([]);
     // dim background
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
@@ -7713,37 +6568,37 @@ function renderGlobalOverlays(): void {
     let panelW = Math.min(640, WIDTH - 80);
     const pad = 16;
     let panelH = 160;
-    const hasTitle = !!uiOverlay.title;
+    const hasTitle = !!getUiOverlay().title;
     const titleH = hasTitle ? 28 : 0;
     const standardW = Math.min(800, WIDTH - 80);
     const standardH = Math.min(600, HEIGHT - 120);
-    if (uiOverlay.kind === 'prompt') { panelW = standardW; panelH = standardH; }
-    if (uiOverlay.kind === 'list') { panelW = standardW; panelH = standardH; }
-    if (uiOverlay.kind === 'loadLevels') { panelW = standardW; panelH = standardH; }
-    if (uiOverlay.kind === 'metadata') { panelW = standardW; panelH = standardH; }
-    if (uiOverlay.kind === 'importReview') { panelW = standardW; panelH = standardH; }
-    if (uiOverlay.kind === 'annotateScreenshot') { 
+    if (getUiOverlay().kind === 'prompt') { panelW = standardW; panelH = standardH; }
+    if (getUiOverlay().kind === 'list') { panelW = standardW; panelH = standardH; }
+    if (getUiOverlay().kind === 'loadLevels') { panelW = standardW; panelH = standardH; }
+    if (getUiOverlay().kind === 'metadata') { panelW = standardW; panelH = standardH; }
+    if (getUiOverlay().kind === 'importReview') { panelW = standardW; panelH = standardH; }
+    if (getUiOverlay().kind === 'annotateScreenshot') { 
       panelW = Math.min(WIDTH - 40, 1200); 
       panelH = Math.min(HEIGHT - 40, 800); 
     }
-    if (uiOverlay.kind === 'dndList') {
-      const items = uiOverlay.listItems ?? [];
+    if (getUiOverlay().kind === 'dndList') {
+      const items = getUiOverlay().listItems ?? [];
       const visible = Math.min(items.length, 10);
       panelH = 120 + visible * 32 + 56; // title+list+buttons
       panelH = Math.min(panelH, HEIGHT - 120);
     }
     // Persisted or centered position
-    let px = (typeof uiOverlay.posX === 'number') ? uiOverlay.posX : Math.floor(WIDTH / 2 - panelW / 2);
-    let py = (typeof uiOverlay.posY === 'number') ? uiOverlay.posY : Math.floor(HEIGHT / 2 - panelH / 2);
+    let px = getUiOverlay().posX ?? Math.floor(WIDTH / 2 - panelW / 2);
+    let py = getUiOverlay().posY ?? Math.floor(HEIGHT / 2 - panelH / 2);
     // Clamp to viewport bounds (leave margins so outline remains visible)
     const margin = 20;
     px = Math.max(margin, Math.min(WIDTH - panelW - margin, px));
     py = Math.max(margin, Math.min(HEIGHT - panelH - margin, py));
     // Update stored position to clamped values to avoid drift
-    uiOverlay.posX = px;
-    uiOverlay.posY = py;
+    getUiOverlay().posX = px;
+    getUiOverlay().posY = py;
     // panel background and border per UI_Design.md
-    const isCoursePanels = (uiOverlay.kind === 'courseEditor' || uiOverlay.kind === 'courseCreator');
+    const isCoursePanels = (getUiOverlay().kind === 'courseEditor' || getUiOverlay().kind === 'courseCreator');
     const panelBg = isCoursePanels ? 'rgba(0,0,0,0.85)' : 'rgba(20,30,40,0.95)';
     const panelBorder = isCoursePanels ? '#cfd2cf' : 'rgba(100,150,200,0.5)';
     ctx.fillStyle = panelBg;
@@ -7759,31 +6614,31 @@ function renderGlobalOverlays(): void {
       const centerTitle = !isCoursePanels; // center titles for standard panels
       ctx.font = '24px system-ui, sans-serif';
       ctx.textAlign = centerTitle ? 'center' : 'left';
-      if (centerTitle) ctx.fillText(uiOverlay.title!, px + panelW / 2, cy);
-      else ctx.fillText(uiOverlay.title!, px + pad, cy);
+      if (centerTitle) ctx.fillText(getUiOverlay().title!, px + panelW / 2, cy);
+      else ctx.fillText(getUiOverlay().title!, px + pad, cy);
       cy += titleH;
       // Reset alignment for body content to left to avoid off-center text
       ctx.textAlign = 'left';
     }
     // Title bar drag handle (top region)
     const dragH = Math.max(24, titleH || 0);
-    overlayHotspots.push({ kind: 'drag', x: px, y: py, w: panelW, h: dragH });
+    getOverlayHotspots().push({ kind: 'drag', x: px, y: py, w: panelW, h: dragH });
     // message (simple line-break support)
-    if (uiOverlay.message) {
+    if (getUiOverlay().message) {
       ctx.font = '14px system-ui, sans-serif';
-      const lines = String(uiOverlay.message).split('\n');
+      const lines = String(getUiOverlay().message).split('\n');
       for (const ln of lines) { ctx.fillText(ln, px + pad, cy); cy += 20; }
       cy += 6;
     }
     // kind-specific content
-    if (uiOverlay.kind === 'confirm') {
+    if (getUiOverlay().kind === 'confirm') {
       // Buttons: OK (index 0) and Cancel (index 1)
       const bw = 110, bh = 30, gap = 12;
       const by = py + panelH - pad - bh;
       const okx = px + panelW - pad - bw * 2 - gap;
       const cx = px + panelW - pad - bw;
       // Danger styling for destructive confirms (Delete/Remove)
-      const danger = /delete|remove|permanent/i.test(String(uiOverlay.title || '')) || /delete|remove|permanent/i.test(String(uiOverlay.message || ''));
+      const danger = /delete|remove|permanent/i.test(String(getUiOverlay().title || '')) || /delete|remove|permanent/i.test(String(getUiOverlay().message || ''));
       const okLabel = danger ? 'Delete' : 'OK';
       // OK
       ctx.fillStyle = danger ? 'rgba(255,0,0,0.20)' : 'rgba(255,255,255,0.10)';
@@ -7792,15 +6647,15 @@ function renderGlobalOverlays(): void {
       ctx.lineWidth = 1.5; ctx.strokeRect(okx, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '15px system-ui, sans-serif';
       ctx.fillText(okLabel, okx + bw / 2, by + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', index: 0, x: okx, y: by, w: bw, h: bh });
+      getOverlayHotspots().push({ kind: 'btn', index: 0, x: okx, y: by, w: bw, h: bh });
       // Cancel
       ctx.fillStyle = 'rgba(255,255,255,0.10)';
       ctx.fillRect(cx, by, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(cx, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.font = '15px system-ui, sans-serif';
       ctx.fillText('Cancel', cx + bw / 2, by + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', index: 1, x: cx, y: by, w: bw, h: bh });
-    } else if (uiOverlay.kind === 'prompt') {
+      getOverlayHotspots().push({ kind: 'btn', index: 1, x: cx, y: by, w: bw, h: bh });
+    } else if (getUiOverlay().kind === 'prompt') {
       // Input field
       const ih = 28;
       const iw = panelW - pad * 2;
@@ -7810,7 +6665,7 @@ function renderGlobalOverlays(): void {
       ctx.fillRect(ix, iy, iw, ih);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 0.5, iw - 1, ih - 1);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
-      const txt = uiOverlay.inputText ?? '';
+      const txt = getUiOverlay().inputText ?? '';
       ctx.fillText(txt, ix + 8, iy + ih / 2 + 0.5);
       // Blinking caret at end of text
       {
@@ -7823,7 +6678,7 @@ function renderGlobalOverlays(): void {
           ctx.beginPath(); ctx.moveTo(caretX, caretTop); ctx.lineTo(caretX, caretBottom); ctx.stroke();
         }
       }
-      overlayHotspots.push({ kind: 'input', x: ix, y: iy, w: iw, h: ih });
+      getOverlayHotspots().push({ kind: 'input', x: ix, y: iy, w: iw, h: ih });
       // Buttons
       const bw = 110, bh = 30, gap = 12;
       const by = py + panelH - pad - bh;
@@ -7833,18 +6688,18 @@ function renderGlobalOverlays(): void {
       ctx.fillRect(okx, by, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(okx, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '15px system-ui, sans-serif';
-      const okLabel = uiOverlay.okLabel || ((uiOverlay.title === 'Save' || uiOverlay.title === 'Save As' || uiOverlay.title === 'Metadata') ? 'Save' : 'OK');
+      const okLabel = getUiOverlay().okLabel || ((getUiOverlay().title === 'Save' || getUiOverlay().title === 'Save As' || getUiOverlay().title === 'Metadata') ? 'Save' : 'OK');
       ctx.fillText(okLabel, okx + bw / 2, by + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', index: 0, x: okx, y: by, w: bw, h: bh });
+      getOverlayHotspots().push({ kind: 'btn', index: 0, x: okx, y: by, w: bw, h: bh });
       ctx.fillStyle = 'rgba(255,255,255,0.10)';
       ctx.fillRect(cx, by, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(cx, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.font = '15px system-ui, sans-serif';
       ctx.fillText('Cancel', cx + bw / 2, by + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', index: 1, x: cx, y: by, w: bw, h: bh });
-    } else if (uiOverlay.kind === 'list') {
+      getOverlayHotspots().push({ kind: 'btn', index: 1, x: cx, y: by, w: bw, h: bh });
+    } else if (getUiOverlay().kind === 'list') {
       // List items
-      const items = uiOverlay.listItems ?? [];
+      const items = getUiOverlay().listItems ?? [];
       const rowH = 28;
       const maxRows = Math.max(1, Math.floor((panelH - (cy - py) - 80) / rowH));
       const visible = Math.min(items.length, maxRows);
@@ -7854,14 +6709,14 @@ function renderGlobalOverlays(): void {
         const iy = cy + i * rowH;
         const ix = px + pad;
         const iw = panelW - pad * 2;
-        const selected = (uiOverlay.listIndex ?? 0) === i;
+        const selected = (getUiOverlay().listIndex ?? 0) === i;
         ctx.fillStyle = selected ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.25)';
         ctx.fillRect(ix, iy, iw, rowH - 2);
         ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 0.5, iw - 1, rowH - 2 - 1);
         ctx.fillStyle = item.disabled ? '#a0a0a0' : '#ffffff';
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
         ctx.fillText(item.label, ix + 8, iy + (rowH - 2) / 2 + 0.5);
-        overlayHotspots.push({ kind: 'listItem', index: i, x: ix, y: iy, w: iw, h: rowH - 2 });
+        getOverlayHotspots().push({ kind: 'listItem', index: i, x: ix, y: iy, w: iw, h: rowH - 2 });
       }
       // Cancel button
       const bw = 120, bh = 30;
@@ -7872,13 +6727,13 @@ function renderGlobalOverlays(): void {
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(bx, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '15px system-ui, sans-serif';
       ctx.fillText('Cancel', bx + bw / 2, by + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', x: bx, y: by, w: bw, h: bh });
-    } else if (uiOverlay.kind === 'dndList') {
+      getOverlayHotspots().push({ kind: 'btn', x: bx, y: by, w: bw, h: bh });
+    } else if (getUiOverlay().kind === 'dndList') {
       // DnD List items
-      const items = uiOverlay.listItems ?? [];
+      const items = getUiOverlay().listItems ?? [];
       const rowH = 32;
       const maxRows = Math.min(10, Math.floor((panelH - (cy - py) - 80) / rowH));
-      const scroll = Math.max(0, Math.min((items.length - maxRows), Math.floor(uiOverlay.dndScroll ?? 0)));
+      const scroll = Math.max(0, Math.min((items.length - maxRows), Math.floor(getUiOverlay().dndScroll ?? 0)));
       ctx.font = '14px system-ui, sans-serif';
       for (let vi = 0; vi < Math.min(items.length - scroll, maxRows); vi++) {
         const i = scroll + vi;
@@ -7886,18 +6741,18 @@ function renderGlobalOverlays(): void {
         const iy = cy + vi * rowH;
         const ix = px + pad;
         const iw = panelW - pad * 2;
-        const selected = (uiOverlay.listIndex ?? 0) === i;
-        const isHoverRow = uiOverlay.hoverDnDIndex === i;
+        const selected = (getUiOverlay().listIndex ?? 0) === i;
+        const isHoverRow = getUiOverlay().hoverDnDIndex === i;
         ctx.fillStyle = selected ? 'rgba(255,255,255,0.12)' : (isHoverRow ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.25)');
         ctx.fillRect(ix, iy, iw, rowH - 4);
         ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 0.5, iw - 1, rowH - 4 - 1);
         ctx.fillStyle = item.disabled ? '#a0a0a0' : '#ffffff';
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
         ctx.fillText(item.label, ix + 8, iy + (rowH - 4) / 2 + 0.5);
-        overlayHotspots.push({ kind: 'listItem', index: i, x: ix, y: iy, w: iw, h: rowH - 4 });
+        getOverlayHotspots().push({ kind: 'listItem', index: i, x: ix, y: iy, w: iw, h: rowH - 4 });
 
         // If this row is currently being dragged, show a subtle grabbed outline
-        if (typeof uiOverlay.dndDragIndex === 'number' && uiOverlay.dndDragIndex === i) {
+        if (typeof getUiOverlay().dndDragIndex === 'number' && getUiOverlay().dndDragIndex === i) {
           try { (ctx as any).setLineDash?.([4, 2]); } catch {}
           ctx.strokeStyle = '#88d4ff';
           ctx.lineWidth = 1;
@@ -7906,8 +6761,10 @@ function renderGlobalOverlays(): void {
         }
       }
       // If dragging, draw insertion indicator
-      if (typeof uiOverlay.dndDragIndex === 'number' && typeof uiOverlay.dndTargetIndex === 'number') {
-        const vi = uiOverlay.dndTargetIndex - scroll;
+      const _dndDragIdx = getUiOverlay().dndDragIndex;
+      const _dndTargetIdx = getUiOverlay().dndTargetIndex;
+      if (typeof _dndDragIdx === 'number' && typeof _dndTargetIdx === 'number') {
+        const vi = _dndTargetIdx - scroll;
         if (vi >= 0 && vi <= maxRows) {
           const y = cy + vi * rowH;
           ctx.strokeStyle = '#88d4ff';
@@ -7926,10 +6783,10 @@ function renderGlobalOverlays(): void {
           ctx.stroke();
         }
         // Ghost preview of dragged item
-        const dragIdx = uiOverlay.dndDragIndex;
+        const dragIdx = _dndDragIdx;
         const dragItem = items[dragIdx];
         if (dragItem) {
-          const ghostY = (uiOverlay.dndPointerY ?? (cy)) - rowH / 2;
+          const ghostY = (getUiOverlay().dndPointerY ?? (cy)) - rowH / 2;
           const gx = px + pad + 4;
           const gw = panelW - pad * 2 - 8;
           const gh = rowH - 6;
@@ -7949,25 +6806,25 @@ function renderGlobalOverlays(): void {
       const saveX = px + panelW - pad - bw * 2 - gap;
       const cancelX = px + panelW - pad - bw;
       // Save
-      const saveHover = uiOverlay.hoverDnDBtn === 'save';
+      const saveHover = getUiOverlay().hoverDnDBtn === 'save';
       ctx.fillStyle = saveHover ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.10)';
       ctx.fillRect(saveX, by, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(saveX, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '15px system-ui, sans-serif';
       ctx.fillText('Save', saveX + bw / 2, by + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', index: 0, x: saveX, y: by, w: bw, h: bh });
+      getOverlayHotspots().push({ kind: 'btn', index: 0, x: saveX, y: by, w: bw, h: bh });
       // Cancel
-      const cancelHover = uiOverlay.hoverDnDBtn === 'cancel';
+      const cancelHover = getUiOverlay().hoverDnDBtn === 'cancel';
       ctx.fillStyle = cancelHover ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.10)';
       ctx.fillRect(cancelX, by, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(cancelX, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.font = '15px system-ui, sans-serif';
       ctx.fillText('Cancel', cancelX + bw / 2, by + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', index: 1, x: cancelX, y: by, w: bw, h: bh });
-    } else if (uiOverlay.kind === 'metadata') {
+      getOverlayHotspots().push({ kind: 'btn', index: 1, x: cancelX, y: by, w: bw, h: bh });
+    } else if (getUiOverlay().kind === 'metadata') {
       // Build a simple 2-column form inside a panel
       const labels = ['Title','Author','Par','Description','Tags'];
-      const values = [uiOverlay.metaTitle||'', uiOverlay.metaAuthor||'', uiOverlay.metaPar||'3', uiOverlay.metaDescription||'', uiOverlay.metaTags||''];
+      const values = [getUiOverlay().metaTitle||'', getUiOverlay().metaAuthor||'', getUiOverlay().metaPar||'3', getUiOverlay().metaDescription||'', getUiOverlay().metaTags||''];
       const rows = labels.length;
       const lh = 28;
       const lw = 110;
@@ -7983,16 +6840,16 @@ function renderGlobalOverlays(): void {
         const multi = i === 3;
         ctx.fillStyle = 'rgba(0,0,0,0.35)';
         ctx.fillRect(ix, iy, iw, ih);
-        ctx.strokeStyle = (uiOverlay.metaFocus === ['title','author','par','description','tags'][i]) ? '#ffffff' : '#cfd2cf';
+        ctx.strokeStyle = (getUiOverlay().metaFocus === ['title','author','par','description','tags'][i]) ? '#ffffff' : '#cfd2cf';
         ctx.lineWidth = 1.2; ctx.strokeRect(ix + 0.5, iy + 0.5, iw - 1, ih - 1);
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.font = '14px system-ui, sans-serif';
         const text = values[i];
         const ty = multi ? iy + 6 : iy + (ih/2 - 8);
         ctx.fillText(text, ix + 8, ty + 0.5);
-        overlayHotspots.push({ kind: 'input', index: i, x: ix, y: iy, w: iw, h: ih });
+        getOverlayHotspots().push({ kind: 'input', index: i, x: ix, y: iy, w: iw, h: ih });
         if (multi) { cy += 32; }
         // Blinking caret for focused single-line fields
-        if (!multi && uiOverlay.metaFocus === ['title','author','par','description','tags'][i]) {
+        if (!multi && getUiOverlay().metaFocus === ['title','author','par','description','tags'][i]) {
           const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
           if (Math.floor(now / 500) % 2 === 0) {
             const caretX = ix + 8 + ctx.measureText(String(text)).width + 2;
@@ -8014,16 +6871,16 @@ function renderGlobalOverlays(): void {
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(okx, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '15px system-ui, sans-serif';
       ctx.fillText('Save', okx + bw / 2, by + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', index: 0, x: okx, y: by, w: bw, h: bh });
+      getOverlayHotspots().push({ kind: 'btn', index: 0, x: okx, y: by, w: bw, h: bh });
       ctx.fillStyle = 'rgba(255,255,255,0.10)';
       ctx.fillRect(cxBtn, by, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(cxBtn, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.font = '15px system-ui, sans-serif';
       ctx.fillText('Cancel', cxBtn + bw / 2, by + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', index: 1, x: cxBtn, y: by, w: bw, h: bh });
-    } else if (uiOverlay.kind === 'importReview') {
+      getOverlayHotspots().push({ kind: 'btn', index: 1, x: cxBtn, y: by, w: bw, h: bh });
+    } else if (getUiOverlay().kind === 'importReview') {
       // Import Review overlay UI
-      const o: any = uiOverlay as any;
+      const o: any = getUiOverlay() as any;
       const padSm = 10;
       const sectionW = panelW - pad * 2;
       let y = cy;
@@ -8105,7 +6962,7 @@ function renderGlobalOverlays(): void {
         ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, y + 0.5, btnW - 1, btnH - 1);
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
         ctx.fillText(label, bx + btnW / 2, y + btnH / 2 + 0.5);
-        overlayHotspots.push({ kind: 'btn', action, x: bx, y, w: btnW, h: btnH });
+        getOverlayHotspots().push({ kind: 'btn', action, x: bx, y, w: btnW, h: btnH });
         bx += btnW + padSm;
       };
       drawToggle('Walls', (o.showWalls !== false), 'toggle_walls');
@@ -8121,7 +6978,7 @@ function renderGlobalOverlays(): void {
         ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.2; ctx.strokeRect(x + 0.5, by + 0.5, btnW - 1, btnH - 1);
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
         ctx.fillText(label, x + btnW / 2, by + btnH / 2 + 0.5);
-        overlayHotspots.push({ kind: 'btn', action, x, y: by, w: btnW, h: btnH });
+        getOverlayHotspots().push({ kind: 'btn', action, x, y: by, w: btnW, h: btnH });
       };
       drawBtn('Looser', 'looser', rx);
       drawBtn('Stricter', 'stricter', rx + btnW + padSm);
@@ -8137,16 +6994,16 @@ function renderGlobalOverlays(): void {
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(okx, by2, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '15px system-ui, sans-serif';
       ctx.fillText('Accept', okx + bw / 2, by2 + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', action: 'accept', x: okx, y: by2, w: bw, h: bh });
+      getOverlayHotspots().push({ kind: 'btn', action: 'accept', x: okx, y: by2, w: bw, h: bh });
       ctx.fillStyle = 'rgba(255,255,255,0.10)';
       ctx.fillRect(cxBtn, by2, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(cxBtn, by2, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.font = '15px system-ui, sans-serif';
       ctx.fillText('Cancel', cxBtn + bw / 2, by2 + bh / 2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', action: 'cancel', x: cxBtn, y: by2, w: bw, h: bh });
-    } else if (uiOverlay.kind === 'loadLevels') {
+      getOverlayHotspots().push({ kind: 'btn', action: 'cancel', x: cxBtn, y: by2, w: bw, h: bh });
+    } else if (getUiOverlay().kind === 'loadLevels') {
       // Level Load overlay: filters + scrollable list + Load/Cancel
-      const all = uiOverlay.loadLevels ?? [];
+      const all = getUiOverlay().loadLevels ?? [];
       const padSm = 10;
       // Filters row
       const filters: Array<{ id: 'all'|'built-in'|'user'|'local'|'cloud'; label: string }>= [
@@ -8156,20 +7013,20 @@ function renderGlobalOverlays(): void {
         { id: 'local', label: 'Local' },
         { id: 'cloud', label: 'Cloud' }
       ];
-      const active = uiOverlay.loadFilter || 'all';
+      const active = getUiOverlay().loadFilter || 'all';
       let fx = px + pad;
       const fy = cy;
       const fH = 28;
       for (const f of filters) {
         const fw = 100;
         const isActive = (active === f.id);
-        const isHover = (uiOverlay.hoverFilter === f.id);
+        const isHover = (getUiOverlay().hoverFilter === f.id);
         ctx.fillStyle = isActive ? 'rgba(100,150,200,0.8)' : (isHover ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.1)');
         ctx.fillRect(fx, fy, fw, fH);
         ctx.strokeStyle = isActive ? 'rgba(100,150,200,0.8)' : '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(fx + 0.5, fy + 0.5, fw - 1, fH - 1);
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
         ctx.fillText(f.label, fx + fw/2, fy + fH/2 + 0.5);
-        overlayHotspots.push({ kind: 'btn', action: `filter_${f.id}`, x: fx, y: fy, w: fw, h: fH });
+        getOverlayHotspots().push({ kind: 'btn', action: `filter_${f.id}`, x: fx, y: fy, w: fw, h: fH });
         fx += fw + padSm;
       }
       // Search box on the right side of the filters row
@@ -8179,18 +7036,18 @@ function renderGlobalOverlays(): void {
       const searchH = fH;
       ctx.fillStyle = 'rgba(0,0,0,0.35)';
       ctx.fillRect(searchX, searchY, searchW, searchH);
-      const searchFocused = !!uiOverlay.loadSearchFocus;
-      const searchHover = !!uiOverlay.hoverSearch;
+      const searchFocused = !!getUiOverlay().loadSearchFocus;
+      const searchHover = !!getUiOverlay().hoverSearch;
       ctx.strokeStyle = searchFocused ? '#ffffff' : (searchHover ? '#cfd2cf' : '#888888');
       ctx.lineWidth = 1.2; ctx.strokeRect(searchX + 0.5, searchY + 0.5, searchW - 1, searchH - 1);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
-      const q = (uiOverlay.loadSearch || '').toString();
+      const q = (getUiOverlay().loadSearch || '').toString();
       const placeholder = 'Search title or author…';
       const textToShow = q.length ? q : placeholder;
       ctx.globalAlpha = q.length ? 1.0 : 0.6;
       ctx.fillText(textToShow, searchX + 8, searchY + searchH/2 + 0.5);
       ctx.globalAlpha = 1.0;
-      overlayHotspots.push({ kind: 'input', id: 'loadSearch', x: searchX, y: searchY, w: searchW, h: searchH });
+      getOverlayHotspots().push({ kind: 'input', id: 'loadSearch', x: searchX, y: searchY, w: searchW, h: searchH });
       // Blinking caret when search is focused
       if (searchFocused) {
         const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
@@ -8218,7 +7075,7 @@ function renderGlobalOverlays(): void {
         }
         return it.source === active;
       });
-      const query = (uiOverlay.loadSearch || '').toLowerCase().trim();
+      const query = (getUiOverlay().loadSearch || '').toLowerCase().trim();
       const filtered = query ? filteredBySource.filter((it) => {
         const t = (it.title || '').toLowerCase();
         const a = (it.author || '').toLowerCase();
@@ -8233,19 +7090,19 @@ function renderGlobalOverlays(): void {
       const rowH = 40; // UI_Design.md standard list row height
       const listH = panelH - (cy - py) - 80;
       const maxRows = Math.max(1, Math.floor(listH / rowH));
-      const scroll = Math.max(0, Math.min(Math.max(0, filtered.length - maxRows), uiOverlay.scrollOffset ?? 0));
+      const scroll = Math.max(0, Math.min(Math.max(0, filtered.length - maxRows), getUiOverlay().scrollOffset ?? 0));
       ctx.font = '16px system-ui, sans-serif';
       // Clamp selection to available items
-      if ((uiOverlay.selectedLevelIndex ?? 0) > Math.max(0, filtered.length - 1)) {
-        uiOverlay.selectedLevelIndex = Math.max(0, filtered.length - 1);
+      if ((getUiOverlay().selectedLevelIndex ?? 0) > Math.max(0, filtered.length - 1)) {
+        getUiOverlay().selectedLevelIndex = Math.max(0, filtered.length - 1);
       }
-      const selIdx = Math.max(0, Math.min(filtered.length - 1, uiOverlay.selectedLevelIndex ?? 0));
+      const selIdx = Math.max(0, Math.min(filtered.length - 1, getUiOverlay().selectedLevelIndex ?? 0));
       for (let vi = 0; vi < Math.min(filtered.length - scroll, maxRows); vi++) {
         const i = scroll + vi;
         const item = filtered[i];
         const iy = listY + vi * rowH;
         const selected = selIdx === i;
-        const isHoverRow = (uiOverlay.hoverLevelIndex === i);
+        const isHoverRow = (getUiOverlay().hoverLevelIndex === i);
         ctx.fillStyle = selected ? 'rgba(100,150,200,0.30)' : (isHoverRow ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.05)');
         ctx.fillRect(listX, iy, listW, rowH - 2);
         ctx.strokeStyle = selected ? 'rgba(100,150,200,0.8)' : (isHoverRow ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.1)');
@@ -8254,7 +7111,7 @@ function renderGlobalOverlays(): void {
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
         const label = `${item.title} — ${item.author}`;
         ctx.fillText(label, listX + 10, iy + (rowH - 2)/2 + 0.5);
-        overlayHotspots.push({ kind: 'levelItem', index: i, x: listX, y: iy, w: listW, h: rowH - 2 });
+        getOverlayHotspots().push({ kind: 'levelItem', index: i, x: listX, y: iy, w: listW, h: rowH - 2 });
       }
 
       // Right-side details
@@ -8264,7 +7121,7 @@ function renderGlobalOverlays(): void {
       ctx.fillRect(detX, detY, detailW, listH);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(detX + 0.5, detY + 0.5, detailW - 1, listH - 1);
       // Selected details text
-      const idx = uiOverlay.selectedLevelIndex ?? 0;
+      const idx = getUiOverlay().selectedLevelIndex ?? 0;
       if (filtered[idx]) {
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         const sel = filtered[idx];
@@ -8315,34 +7172,34 @@ function renderGlobalOverlays(): void {
       const playX = isEditor ? -1 : (px + panelW - pad - bw * 2 - gap);
       const cancelX = px + panelW - pad - bw;
       const canLoad = filtered.length > 0;
-      const loadHover = uiOverlay.hoverBtn === 'load';
+      const loadHover = getUiOverlay().hoverBtn === 'load';
       ctx.fillStyle = canLoad ? (loadHover ? 'rgba(120,170,220,0.95)' : 'rgba(100,150,200,0.80)') : 'rgba(100,100,100,0.20)';
       ctx.fillRect(loadX, by, bw, bh);
       ctx.strokeStyle = canLoad ? (loadHover ? 'rgba(120,170,220,0.95)' : 'rgba(100,150,200,0.80)') : '#666666'; ctx.lineWidth = 1.5; ctx.strokeRect(loadX, by, bw, bh);
       ctx.fillStyle = canLoad ? '#ffffff' : '#999999'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
       ctx.fillText('Load', loadX + bw/2, by + bh/2 + 0.5);
-      if (canLoad) overlayHotspots.push({ kind: 'btn', action: 'load', x: loadX, y: by, w: bw, h: bh });
+      if (canLoad) getOverlayHotspots().push({ kind: 'btn', action: 'load', x: loadX, y: by, w: bw, h: bh });
 
       if (!isEditor) {
-        const playHover = uiOverlay.hoverBtn === 'play';
+        const playHover = getUiOverlay().hoverBtn === 'play';
         ctx.fillStyle = canLoad ? (playHover ? 'rgba(136,212,255,0.95)' : 'rgba(136,212,255,0.80)') : 'rgba(100,100,100,0.20)';
         ctx.fillRect(playX, by, bw, bh);
         ctx.strokeStyle = canLoad ? (playHover ? '#88d4ff' : '#88d4ff') : '#666666'; ctx.lineWidth = 1.5; ctx.strokeRect(playX, by, bw, bh);
         ctx.fillStyle = canLoad ? '#0b3b14' : '#999999'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
         ctx.fillText('Play', playX + bw/2, by + bh/2 + 0.5);
-        if (canLoad) overlayHotspots.push({ kind: 'btn', action: 'play', x: playX, y: by, w: bw, h: bh });
+        if (canLoad) getOverlayHotspots().push({ kind: 'btn', action: 'play', x: playX, y: by, w: bw, h: bh });
       }
 
-      const cancelHover = uiOverlay.hoverBtn === 'cancel';
+      const cancelHover = getUiOverlay().hoverBtn === 'cancel';
       ctx.fillStyle = cancelHover ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.10)';
       ctx.fillRect(cancelX, by, bw, bh);
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(cancelX, by, bw, bh);
       ctx.fillStyle = '#ffffff'; ctx.font = '14px system-ui, sans-serif'; ctx.fillText('Cancel', cancelX + bw/2, by + bh/2 + 0.5);
-      overlayHotspots.push({ kind: 'btn', action: 'cancel', x: cancelX, y: by, w: bw, h: bh });
+      getOverlayHotspots().push({ kind: 'btn', action: 'cancel', x: cancelX, y: by, w: bw, h: bh });
 
-    } else if (uiOverlay.kind === 'courseEditor') {
+    } else if (getUiOverlay().kind === 'courseEditor') {
       // Course Editor UI - single screen with center-listed levels
-      const courseData = uiOverlay.courseData;
+      const courseData = getUiOverlay().courseData;
       if (!courseData) return;
       
       // Adjust panel size for Course Editor
@@ -8367,13 +7224,13 @@ function renderGlobalOverlays(): void {
       ctx.font = '20px system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      const titleText = uiOverlay.courseEditingTitle ? 'Edit Course Name:' : uiOverlay.title || 'Edit Course';
+      const titleText = getUiOverlay().courseEditingTitle ? 'Edit Course Name:' : getUiOverlay().title || 'Edit Course';
       ctx.fillText(titleText, px + pad, py + pad);
       
       let contentY = py + pad + 32;
       
       // Course title editing area
-      if (uiOverlay.courseEditingTitle) {
+      if (getUiOverlay().courseEditingTitle) {
         const inputH = 32;
         const inputW = editorPanelW - pad * 2;
         const inputX = px + pad;
@@ -8388,7 +7245,7 @@ function renderGlobalOverlays(): void {
         ctx.font = '16px system-ui, sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        const editText = uiOverlay.courseNewTitle || '';
+        const editText = getUiOverlay().courseNewTitle || '';
         ctx.fillText(editText, inputX + 8, contentY + inputH / 2);
         
         // Cursor
@@ -8418,7 +7275,7 @@ function renderGlobalOverlays(): void {
       // Render level rows with scrolling support
       const levels = courseData.levelIds || [];
       const levelTitles = courseData.levelTitles || [];
-      const scrollOffset = uiOverlay.scrollOffset ?? 0;
+      const scrollOffset = getUiOverlay().scrollOffset ?? 0;
       const visibleLevels = levels.slice(scrollOffset, scrollOffset + maxVisibleRows);
       
       // Draw scrollbar if needed
@@ -8444,7 +7301,7 @@ function renderGlobalOverlays(): void {
         ctx.strokeRect(scrollbarX + 2.5, thumbY + 0.5, scrollbarW - 5, thumbHeight - 1);
       }
       
-      const dragState = uiOverlay.dragState;
+      const dragState = getUiOverlay().dragState;
       const isDragging = dragState?.isDragging;
       const dragIndex = dragState?.dragIndex;
       const targetIndex = dragState?.targetIndex;
@@ -8454,7 +7311,7 @@ function renderGlobalOverlays(): void {
         const rowY = listStartY + i * rowHeight;
         const rowX = px + pad;
         const rowW = editorPanelW - pad * 2 - (levels.length > maxVisibleRows ? 24 : 0); // Account for scrollbar
-        const isSelected = (uiOverlay.selectedLevelIndex === actualIndex);
+        const isSelected = (getUiOverlay().selectedLevelIndex === actualIndex);
         const isBeingDragged = isDragging && dragIndex === actualIndex;
         
         // Draw drop indicator line if dragging
@@ -8496,7 +7353,7 @@ function renderGlobalOverlays(): void {
         ctx.fillText(levelTitle, rowX + 12, rowY + (rowHeight - 2) / 2);
         
         // Add hotspot for level selection
-        overlayHotspots.push({ kind: 'levelItem', index: actualIndex, x: rowX, y: rowY, w: rowW, h: rowHeight - 2 });
+        getOverlayHotspots().push({ kind: 'levelItem', index: actualIndex, x: rowX, y: rowY, w: rowW, h: rowHeight - 2 });
       }
       
       
@@ -8518,7 +7375,7 @@ function renderGlobalOverlays(): void {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('📝 Rename Course', buttonX + renameBtnW / 2, buttonY + buttonH / 2);
-      overlayHotspots.push({ kind: 'btn', action: 'renameCourse', x: buttonX, y: buttonY, w: renameBtnW, h: buttonH });
+      getOverlayHotspots().push({ kind: 'btn', action: 'renameCourse', x: buttonX, y: buttonY, w: renameBtnW, h: buttonH });
       buttonX += renameBtnW + buttonGap;
       
       // Add Level button
@@ -8530,12 +7387,12 @@ function renderGlobalOverlays(): void {
       ctx.strokeRect(buttonX + 0.5, buttonY + 0.5, addBtnW - 1, buttonH - 1);
       ctx.fillStyle = '#ffffff';
       ctx.fillText('➕ Add Level', buttonX + addBtnW / 2, buttonY + buttonH / 2);
-      overlayHotspots.push({ kind: 'btn', action: 'addLevel', x: buttonX, y: buttonY, w: addBtnW, h: buttonH });
+      getOverlayHotspots().push({ kind: 'btn', action: 'addLevel', x: buttonX, y: buttonY, w: addBtnW, h: buttonH });
       buttonX += addBtnW + buttonGap;
       
       // Remove Level button
       const removeBtnW = 120;
-      const hasSelection = (uiOverlay.selectedLevelIndex ?? -1) >= 0;
+      const hasSelection = (getUiOverlay().selectedLevelIndex ?? -1) >= 0;
       ctx.fillStyle = hasSelection ? 'rgba(255,0,0,0.2)' : 'rgba(100,100,100,0.2)';
       ctx.fillRect(buttonX, buttonY, removeBtnW, buttonH);
       ctx.strokeStyle = hasSelection ? '#ff0000' : '#666666';
@@ -8544,7 +7401,7 @@ function renderGlobalOverlays(): void {
       ctx.fillStyle = hasSelection ? '#ffffff' : '#999999';
       ctx.fillText('➖ Remove Level', buttonX + removeBtnW / 2, buttonY + buttonH / 2);
       if (hasSelection) {
-        overlayHotspots.push({ kind: 'btn', action: 'removeLevel', x: buttonX, y: buttonY, w: removeBtnW, h: buttonH });
+        getOverlayHotspots().push({ kind: 'btn', action: 'removeLevel', x: buttonX, y: buttonY, w: removeBtnW, h: buttonH });
       }
       buttonX += removeBtnW + buttonGap;
       
@@ -8557,7 +7414,7 @@ function renderGlobalOverlays(): void {
       ctx.strokeRect(buttonX + 0.5, buttonY + 0.5, deleteBtnW - 1, buttonH - 1);
       ctx.fillStyle = '#ffffff';
       ctx.fillText('🗑️ Delete Course', buttonX + deleteBtnW / 2, buttonY + buttonH / 2);
-      overlayHotspots.push({ kind: 'btn', action: 'deleteCourse', x: buttonX, y: buttonY, w: deleteBtnW, h: buttonH });
+      getOverlayHotspots().push({ kind: 'btn', action: 'deleteCourse', x: buttonX, y: buttonY, w: deleteBtnW, h: buttonH });
       
       // Save/Cancel buttons (bottom right)
       const saveCancelY = buttonY;
@@ -8574,7 +7431,7 @@ function renderGlobalOverlays(): void {
       ctx.fillStyle = '#ffffff';
       ctx.font = '14px system-ui, sans-serif';
       ctx.fillText('Save', saveX + saveCancelW / 2, saveCancelY + buttonH / 2);
-      overlayHotspots.push({ kind: 'btn', action: 'save', x: saveX, y: saveCancelY, w: saveCancelW, h: buttonH });
+      getOverlayHotspots().push({ kind: 'btn', action: 'save', x: saveX, y: saveCancelY, w: saveCancelW, h: buttonH });
       
       // Cancel button
       const cancelX = px + editorPanelW - pad - saveCancelW;
@@ -8585,10 +7442,10 @@ function renderGlobalOverlays(): void {
       ctx.strokeRect(cancelX + 0.5, saveCancelY + 0.5, saveCancelW - 1, buttonH - 1);
       ctx.fillStyle = '#ffffff';
       ctx.fillText('Cancel', cancelX + saveCancelW / 2, saveCancelY + buttonH / 2);
-      overlayHotspots.push({ kind: 'btn', action: 'cancel', x: cancelX, y: saveCancelY, w: saveCancelW, h: buttonH });
-    } else if (uiOverlay.kind === 'courseCreator') {
+      getOverlayHotspots().push({ kind: 'btn', action: 'cancel', x: cancelX, y: saveCancelY, w: saveCancelW, h: buttonH });
+    } else if (getUiOverlay().kind === 'courseCreator') {
       // Course Creator UI - matches Edit Course design
-      const courses = uiOverlay.courseList || [];
+      const courses = getUiOverlay().courseList || [];
       
       // Adjust panel size for Course Creator
       const editorPanelW = Math.min(800, WIDTH - 80);
@@ -8612,7 +7469,7 @@ function renderGlobalOverlays(): void {
       ctx.font = '20px system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(uiOverlay.title || 'Course Creator', px + pad, py + pad);
+      ctx.fillText(getUiOverlay().title || 'Course Creator', px + pad, py + pad);
       
       let contentY = py + pad + 32;
       
@@ -8630,7 +7487,7 @@ function renderGlobalOverlays(): void {
       
       // Render course rows with scrolling support
       const totalItems = courses.length + 1; // +1 for "New Course" item
-      const scrollOffset = uiOverlay.courseScrollOffset ?? 0;
+      const scrollOffset = getUiOverlay().courseScrollOffset ?? 0;
       const visibleItems = [];
       
       // Add existing courses
@@ -8672,7 +7529,7 @@ function renderGlobalOverlays(): void {
         const rowY = listStartY + i * rowHeight;
         const rowX = px + pad;
         const rowW = editorPanelW - pad * 2 - (totalItems > maxVisibleRows ? 24 : 0); // Account for scrollbar
-        const isSelected = (uiOverlay.selectedCourseIndex === item.index);
+        const isSelected = (getUiOverlay().selectedCourseIndex === item.index);
         
         // Row background
         ctx.fillStyle = isSelected ? 'rgba(136, 212, 255, 0.2)' : 'rgba(255,255,255,0.05)';
@@ -8701,7 +7558,7 @@ function renderGlobalOverlays(): void {
         ctx.fillText(itemText, rowX + 12, rowY + (rowHeight - 2) / 2);
         
         // Add hotspot for item selection
-        overlayHotspots.push({ kind: 'listItem', index: item.index, x: rowX, y: rowY, w: rowW, h: rowHeight - 2 });
+        getOverlayHotspots().push({ kind: 'listItem', index: item.index, x: rowX, y: rowY, w: rowW, h: rowHeight - 2 });
       }
       
       // Control buttons (bottom area)
@@ -8712,7 +7569,7 @@ function renderGlobalOverlays(): void {
       
       // Edit Course button (only enabled if a course is selected)
       const editBtnW = 120;
-      const hasSelection = (uiOverlay.selectedCourseIndex ?? -1) >= 0 && (uiOverlay.selectedCourseIndex ?? -1) < courses.length;
+      const hasSelection = (getUiOverlay().selectedCourseIndex ?? -1) >= 0 && (getUiOverlay().selectedCourseIndex ?? -1) < courses.length;
       ctx.fillStyle = hasSelection ? 'rgba(0,128,255,0.2)' : 'rgba(100,100,100,0.2)';
       ctx.fillRect(buttonX, buttonY, editBtnW, buttonH);
       ctx.strokeStyle = hasSelection ? '#0080ff' : '#666666';
@@ -8724,7 +7581,7 @@ function renderGlobalOverlays(): void {
       ctx.textBaseline = 'middle';
       ctx.fillText('📝 Edit Course', buttonX + editBtnW / 2, buttonY + buttonH / 2);
       if (hasSelection) {
-        overlayHotspots.push({ kind: 'btn', action: 'editCourse', x: buttonX, y: buttonY, w: editBtnW, h: buttonH });
+        getOverlayHotspots().push({ kind: 'btn', action: 'editCourse', x: buttonX, y: buttonY, w: editBtnW, h: buttonH });
       }
       buttonX += editBtnW + buttonGap;
       
@@ -8737,7 +7594,7 @@ function renderGlobalOverlays(): void {
       ctx.strokeRect(buttonX + 0.5, buttonY + 0.5, newBtnW - 1, buttonH - 1);
       ctx.fillStyle = '#ffffff';
       ctx.fillText('➕ New Course', buttonX + newBtnW / 2, buttonY + buttonH / 2);
-      overlayHotspots.push({ kind: 'btn', action: 'newCourse', x: buttonX, y: buttonY, w: newBtnW, h: buttonH });
+      getOverlayHotspots().push({ kind: 'btn', action: 'newCourse', x: buttonX, y: buttonY, w: newBtnW, h: buttonH });
       buttonX += newBtnW + buttonGap;
       
       // Delete Course button
@@ -8750,7 +7607,7 @@ function renderGlobalOverlays(): void {
       ctx.fillStyle = hasSelection ? '#ffffff' : '#999999';
       ctx.fillText('🗑️ Delete Course', buttonX + deleteBtnW / 2, buttonY + buttonH / 2);
       if (hasSelection) {
-        overlayHotspots.push({ kind: 'btn', action: 'deleteCourse', x: buttonX, y: buttonY, w: deleteBtnW, h: buttonH });
+        getOverlayHotspots().push({ kind: 'btn', action: 'deleteCourse', x: buttonX, y: buttonY, w: deleteBtnW, h: buttonH });
       }
       
       // Cancel button (bottom right)
@@ -8765,8 +7622,8 @@ function renderGlobalOverlays(): void {
       ctx.fillStyle = '#ffffff';
       ctx.font = '14px system-ui, sans-serif';
       ctx.fillText('Cancel', cancelX + cancelBtnW / 2, cancelBtnY + buttonH / 2);
-      overlayHotspots.push({ kind: 'btn', action: 'cancel', x: cancelX, y: cancelBtnY, w: cancelBtnW, h: buttonH });
-    } else if (uiOverlay.kind === 'annotateScreenshot') {
+      getOverlayHotspots().push({ kind: 'btn', action: 'cancel', x: cancelX, y: cancelBtnY, w: cancelBtnW, h: buttonH });
+    } else if (getUiOverlay().kind === 'annotateScreenshot') {
       // Annotation overlay for manual screenshot tracing
       const pad = 20;
       
@@ -8783,7 +7640,7 @@ function renderGlobalOverlays(): void {
       ctx.strokeRect(toolsX + 0.5, toolsY + 0.5, toolsW - 1, toolsH - 1);
       
       // Tool buttons with counts
-      const data = uiOverlay.annotationData;
+      const data = getUiOverlay().annotationData;
       const tools = [
         { id: 'select', label: '🖱️ Select/Edit', color: '#FFFFFF' },
         { id: 'walls', label: `🧱 Walls (${data?.walls?.length || 0})`, color: '#888888' },
@@ -8798,7 +7655,7 @@ function renderGlobalOverlays(): void {
       
       let toolY = toolsY + 10;
       const toolH = 30;
-      const currentTool = uiOverlay.currentTool || 'walls';
+      const currentTool = getUiOverlay().currentTool || 'walls';
       
       for (const tool of tools) {
         const isSelected = currentTool === tool.id;
@@ -8814,7 +7671,7 @@ function renderGlobalOverlays(): void {
         ctx.textBaseline = 'middle';
         ctx.fillText(tool.label, toolsX + 10, toolY + toolH / 2);
         
-        overlayHotspots.push({ kind: 'btn', action: `tool_${tool.id}`, x: toolsX + 5, y: toolY, w: toolsW - 10, h: toolH });
+        getOverlayHotspots().push({ kind: 'btn', action: `tool_${tool.id}`, x: toolsX + 5, y: toolY, w: toolsW - 10, h: toolH });
         toolY += toolH + 5;
       }
       
@@ -8833,10 +7690,10 @@ function renderGlobalOverlays(): void {
       ctx.textBaseline = 'middle';
       ctx.fillText('🗑️ Clear All', toolsX + toolsW / 2, toolY + clearH / 2);
       
-      overlayHotspots.push({ kind: 'btn', action: 'clear_all', x: toolsX + 5, y: toolY, w: toolsW - 10, h: clearH });
+      getOverlayHotspots().push({ kind: 'btn', action: 'clear_all', x: toolsX + 5, y: toolY, w: toolsW - 10, h: clearH });
       
       // Delete Selected button (only show if something is selected)
-      if (uiOverlay.selectedItem) {
+      if (getUiOverlay().selectedItem) {
         toolY += clearH + 5;
         const deleteH = 25;
         ctx.fillStyle = 'rgba(255,50,50,0.4)';
@@ -8851,7 +7708,7 @@ function renderGlobalOverlays(): void {
         ctx.textBaseline = 'middle';
         ctx.fillText('❌ Delete Selected', toolsX + toolsW / 2, toolY + deleteH / 2);
         
-        overlayHotspots.push({ kind: 'btn', action: 'delete_selected', x: toolsX + 5, y: toolY, w: toolsW - 10, h: deleteH });
+        getOverlayHotspots().push({ kind: 'btn', action: 'delete_selected', x: toolsX + 5, y: toolY, w: toolsW - 10, h: deleteH });
       }
       
       // Canvas area on the right
@@ -8861,23 +7718,24 @@ function renderGlobalOverlays(): void {
       const canvasH = toolsH;
       
       // Draw the screenshot image if available
-      if (uiOverlay.annotationCanvas) {
-        const canvas = uiOverlay.annotationCanvas;
-        const scale = Math.min(canvasW / canvas.width, canvasH / canvas.height);
-        const drawW = canvas.width * scale;
-        const drawH = canvas.height * scale;
+      const annotCanvas = getUiOverlay().annotationCanvas;
+      if (annotCanvas) {
+        const scale = Math.min(canvasW / annotCanvas.width, canvasH / annotCanvas.height);
+        const drawW = annotCanvas.width * scale;
+        const drawH = annotCanvas.height * scale;
         const drawX = canvasX + (canvasW - drawW) / 2;
         const drawY = canvasY + (canvasH - drawH) / 2;
         
-        ctx.drawImage(canvas, drawX, drawY, drawW, drawH);
+        ctx.drawImage(annotCanvas, drawX, drawY, drawW, drawH);
         
         // Store canvas info for mouse handling
-        (uiOverlay as any).canvasInfo = { x: drawX, y: drawY, w: drawW, h: drawH, scale };
+        (getUiOverlay() as any).canvasInfo = { x: drawX, y: drawY, w: drawW, h: drawH, scale };
         
         // Draw annotations on top of the image
-        if (uiOverlay.annotationData) {
-          const data = uiOverlay.annotationData;
-          const scale = (uiOverlay as any).canvasInfo.scale;
+        const _annotData = getUiOverlay().annotationData;
+        if (_annotData) {
+          const data = _annotData;
+          const scale = (getUiOverlay() as any).canvasInfo.scale;
           
           // Helper function to convert image coordinates to screen coordinates
           const toScreen = (x: number, y: number) => ({
@@ -8915,7 +7773,7 @@ function renderGlobalOverlays(): void {
           // Draw walls (gray)
           for (let i = 0; i < data.walls.length; i++) {
             const wall = data.walls[i];
-            const isSelected = uiOverlay.selectedItem?.type === 'walls' && uiOverlay.selectedItem?.index === i;
+            const isSelected = getUiOverlay().selectedItem?.type === 'walls' && getUiOverlay().selectedItem?.index === i;
             drawPolygon(wall.points, '#888888', isSelected ? 0.6 : 0.4);
             if (isSelected) {
               // Draw selection outline
@@ -8940,7 +7798,7 @@ function renderGlobalOverlays(): void {
           // Draw water (blue)
           for (let i = 0; i < data.water.length; i++) {
             const water = data.water[i];
-            const isSelected = uiOverlay.selectedItem?.type === 'water' && uiOverlay.selectedItem?.index === i;
+            const isSelected = getUiOverlay().selectedItem?.type === 'water' && getUiOverlay().selectedItem?.index === i;
             drawPolygon(water.points, '#4169E1', isSelected ? 0.6 : 0.4);
             if (isSelected) {
               // Draw selection outline
@@ -8965,7 +7823,7 @@ function renderGlobalOverlays(): void {
           // Draw sand (tan)
           for (let i = 0; i < data.sand.length; i++) {
             const sand = data.sand[i];
-            const isSelected = uiOverlay.selectedItem?.type === 'sand' && uiOverlay.selectedItem?.index === i;
+            const isSelected = getUiOverlay().selectedItem?.type === 'sand' && getUiOverlay().selectedItem?.index === i;
             drawPolygon(sand.points, '#F4A460', isSelected ? 0.6 : 0.4);
             if (isSelected) {
               // Draw selection outline
@@ -8990,7 +7848,7 @@ function renderGlobalOverlays(): void {
           // Draw hills (brown)
           for (let i = 0; i < data.hills.length; i++) {
             const hill = data.hills[i];
-            const isSelected = uiOverlay.selectedItem?.type === 'hills' && uiOverlay.selectedItem?.index === i;
+            const isSelected = getUiOverlay().selectedItem?.type === 'hills' && getUiOverlay().selectedItem?.index === i;
             drawPolygon(hill.points, '#8B4513', isSelected ? 0.6 : 0.4);
             if (isSelected) {
               // Draw selection outline
@@ -9014,7 +7872,7 @@ function renderGlobalOverlays(): void {
           
           // Draw fairway (green)
           if (data.fairway) {
-            const isSelected = uiOverlay.selectedItem?.type === 'fairway';
+            const isSelected = getUiOverlay().selectedItem?.type === 'fairway';
             drawPolygon(data.fairway.points, '#228B22', isSelected ? 0.4 : 0.2);
             if (isSelected) {
               // Draw selection outline
@@ -9039,7 +7897,7 @@ function renderGlobalOverlays(): void {
           // Draw posts (yellow circles)
           for (let i = 0; i < data.posts.length; i++) {
             const post = data.posts[i];
-            const isSelected = uiOverlay.selectedItem?.type === 'posts' && uiOverlay.selectedItem?.index === i;
+            const isSelected = getUiOverlay().selectedItem?.type === 'posts' && getUiOverlay().selectedItem?.index === i;
             const p = toScreen(post.x, post.y);
             
             ctx.fillStyle = '#FFD700';
@@ -9064,7 +7922,7 @@ function renderGlobalOverlays(): void {
           
           // Draw tee (bright green circle)
           if (data.tee) {
-            const isSelected = uiOverlay.selectedItem?.type === 'tee';
+            const isSelected = getUiOverlay().selectedItem?.type === 'tee';
             const p = toScreen(data.tee.x, data.tee.y);
             ctx.fillStyle = '#00FF00';
             ctx.strokeStyle = '#00FF00';
@@ -9088,7 +7946,7 @@ function renderGlobalOverlays(): void {
           
           // Draw cup (black circle)
           if (data.cup) {
-            const isSelected = uiOverlay.selectedItem?.type === 'cup';
+            const isSelected = getUiOverlay().selectedItem?.type === 'cup';
             const p = toScreen(data.cup.x, data.cup.y);
             ctx.fillStyle = '#000000';
             ctx.strokeStyle = '#000000';
@@ -9111,8 +7969,9 @@ function renderGlobalOverlays(): void {
           }
           
           // Draw current path being drawn
-          if (uiOverlay.isDrawing && uiOverlay.currentPath && uiOverlay.currentPath.length > 0) {
-            const currentTool = uiOverlay.currentTool || 'walls';
+          const _curPath = getUiOverlay().currentPath;
+          if (getUiOverlay().isDrawing && _curPath && _curPath.length > 0) {
+            const currentTool = getUiOverlay().currentTool || 'walls';
             const toolColors: Record<string, string> = {
               walls: '#888888',
               water: '#4169E1',
@@ -9127,11 +7986,11 @@ function renderGlobalOverlays(): void {
             ctx.setLineDash([5, 5]); // Dashed line for current path
             
             ctx.beginPath();
-            const first = toScreen(uiOverlay.currentPath[0].x, uiOverlay.currentPath[0].y);
+            const first = toScreen(_curPath[0].x, _curPath[0].y);
             ctx.moveTo(first.x, first.y);
             
-            for (let i = 1; i < uiOverlay.currentPath.length; i++) {
-              const p = toScreen(uiOverlay.currentPath[i].x, uiOverlay.currentPath[i].y);
+            for (let i = 1; i < _curPath.length; i++) {
+              const p = toScreen(_curPath[i].x, _curPath[i].y);
               ctx.lineTo(p.x, p.y);
             }
             ctx.stroke();
@@ -9139,7 +7998,7 @@ function renderGlobalOverlays(): void {
             
             // Draw points
             ctx.fillStyle = color;
-            for (const point of uiOverlay.currentPath) {
+            for (const point of _curPath) {
               const p = toScreen(point.x, point.y);
               ctx.beginPath();
               ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
@@ -9154,7 +8013,7 @@ function renderGlobalOverlays(): void {
         ctx.strokeRect(drawX - 1, drawY - 1, drawW + 2, drawH + 2);
         
         // Add canvas as hotspot for drawing
-        overlayHotspots.push({ kind: 'canvas', x: drawX, y: drawY, w: drawW, h: drawH });
+        getOverlayHotspots().push({ kind: 'canvas', x: drawX, y: drawY, w: drawW, h: drawH });
       } else {
         // Placeholder
         ctx.fillStyle = 'rgba(100,100,100,0.3)';
@@ -9177,17 +8036,17 @@ function renderGlobalOverlays(): void {
       ctx.textBaseline = 'top';
       const instrY = py + panelH - 75;
       
-      const selectedTool = uiOverlay.currentTool || 'walls';
-      const isDrawing = uiOverlay.isDrawing;
+      const selectedTool = getUiOverlay().currentTool || 'walls';
+      const isDrawing = getUiOverlay().isDrawing;
       
       if (isDrawing) {
         ctx.fillText(`Drawing ${selectedTool} polygon... Click to add points, Enter to complete, Esc to cancel`, px + pad, instrY);
-        const pointCount = uiOverlay.currentPath?.length || 0;
+        const pointCount = getUiOverlay().currentPath?.length || 0;
         ctx.fillText(`Current polygon: ${pointCount} points (minimum 3 needed to complete)`, px + pad, instrY + 15);
       } else if (selectedTool === 'select') {
-        if (uiOverlay.selectedItem) {
-          const item = uiOverlay.selectedItem;
-          ctx.fillText(`Selected: ${item.type} ${item.type === 'posts' ? item.index + 1 : ''} • Delete key or button to remove • Esc to deselect`, px + pad, instrY);
+        const _selItem = getUiOverlay().selectedItem;
+        if (_selItem) {
+          ctx.fillText(`Selected: ${_selItem.type} ${_selItem.type === 'posts' ? (_selItem.index ?? 0) + 1 : ''} • Delete key or button to remove • Esc to deselect`, px + pad, instrY);
         } else {
           ctx.fillText('SELECT mode: Click on any annotation to select it for editing or deletion', px + pad, instrY);
         }
@@ -9221,7 +8080,7 @@ function renderGlobalOverlays(): void {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('Accept', acceptX + acceptW / 2, buttonY + buttonH / 2);
-      overlayHotspots.push({ kind: 'btn', action: 'accept', x: acceptX, y: buttonY, w: acceptW, h: buttonH });
+      getOverlayHotspots().push({ kind: 'btn', action: 'accept', x: acceptX, y: buttonY, w: acceptW, h: buttonH });
       
       // Cancel button
       const cancelW = 80;
@@ -9233,7 +8092,7 @@ function renderGlobalOverlays(): void {
       ctx.strokeRect(cancelX + 0.5, buttonY + 0.5, cancelW - 1, buttonH - 1);
       ctx.fillStyle = '#ffffff';
       ctx.fillText('Cancel', cancelX + cancelW / 2, buttonY + buttonH / 2);
-      overlayHotspots.push({ kind: 'btn', action: 'cancel', x: cancelX, y: buttonY, w: cancelW, h: buttonH });
+      getOverlayHotspots().push({ kind: 'btn', action: 'cancel', x: cancelX, y: buttonY, w: cancelW, h: buttonH });
     }
   }
 }
@@ -9247,17 +8106,17 @@ let devTestOverlay: (() => void) | null = null;
 if (isDevBuild()) {
   const testOverlay = () => {
     if (isDevBuild()) { console.log('testOverlay: Setting test overlay'); }
-    uiOverlay = {
+    setUiOverlay({
       kind: 'confirm',
       title: 'Test Overlay',
       message: 'This is a test overlay to diagnose rendering issues',
       cancelable: true,
       resolve: (result) => {
         if (isDevBuild()) { console.log('Test overlay resolved with:', result); }
-        uiOverlay = { kind: 'none' };
+        setUiOverlay({ kind: 'none' });
       }
-    };
-    if (isDevBuild()) { console.log('testOverlay: Set uiOverlay to:', JSON.stringify(uiOverlay, (key, value) => key === 'resolve' ? '[Function]' : value)); }
+    });
+    if (isDevBuild()) { console.log('testOverlay: Set uiOverlay to:', JSON.stringify(getUiOverlay(), (key, value) => key === 'resolve' ? '[Function]' : value)); }
   };
   devTestOverlay = testOverlay;
 }
@@ -9562,13 +8421,13 @@ function handleGameStateKeyDown(e: KeyboardEvent): void {
       // Load selected course with confirmation
       const course = courseSelectState.courses[courseSelectState.selectedCourseIndex];
       if (course) {
-        uiOverlay = {
+        setUiOverlay({
           kind: 'confirm',
           title: 'Load Course',
           message: `Load "${course.title}" (${course.levelCount} levels)?`,
           cancelable: true,
           resolve: (confirmed) => {
-            uiOverlay = { kind: 'none' };
+            setUiOverlay({ kind: 'none' });
             if (confirmed) {
               if (course.type === 'dev') {
                 void startDevCourseFromFirebase();
@@ -9577,13 +8436,13 @@ function handleGameStateKeyDown(e: KeyboardEvent): void {
               }
             }
           }
-        };
+        });
       }
       e.preventDefault();
       return;
     }
     if (e.code === 'Escape') {
-      uiOverlay = { kind: 'none' }; // Clear any open overlay when leaving course screen (G4-14).
+      setUiOverlay({ kind: 'none' }); // Clear any open overlay when leaving course screen (G4-14).
       gameState = 'menu';
       e.preventDefault();
       return;
@@ -9628,18 +8487,18 @@ function handleGameStateKeyDown(e: KeyboardEvent): void {
       // Load selected level with confirmation
       const level = filteredUserLevelsList[selectedUserLevelIndex];
       if (level) {
-        uiOverlay = {
+        setUiOverlay({
           kind: 'confirm',
           title: 'Load Level',
           message: `Load "${level.name}" by ${level.author || 'Unknown'}?`,
           cancelable: true,
           resolve: (confirmed) => {
-            uiOverlay = { kind: 'none' };
+            setUiOverlay({ kind: 'none' });
             if (confirmed) {
               void playUserLevel(level);
             }
           }
-        };
+        });
       }
       e.preventDefault();
       return;

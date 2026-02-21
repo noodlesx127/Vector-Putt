@@ -30,7 +30,7 @@ interface LevelAdapterDeps {
   getFirebaseManager: () => {
     levels: {
       getAllLevels(userId: string | undefined): Promise<any[]>;
-      saveLevel(level: any, id: string, userId: string): Promise<void>;
+      saveLevel(level: any, id: string, userId: string): Promise<string | void>;
     };
   };
   isDevBuild: () => boolean;

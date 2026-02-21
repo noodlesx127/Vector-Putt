@@ -2223,7 +2223,7 @@ function clampToFairway(x: number, y: number): { x: number; y: number } {
 
 // Boot-time dev diagnostics
 if (import.meta.env.DEV) {
-  console.log(`[DEV] App boot. isDevBuild()=${isDevBuild()}`);
+  console.log('[DEV] App boot.');
 }
 
 // Fixed logical size

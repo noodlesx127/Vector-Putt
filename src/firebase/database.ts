@@ -98,7 +98,6 @@ export interface FirebaseSettings {
   volume: number;
   muted: boolean;
   lastUsername?: string;
-  [key: string]: any;
 }
 
 // Global game settings (admin-tunable)
@@ -163,8 +162,9 @@ export class FirebaseDatabase {
 
   static async createUser(user: Omit<FirebaseUser, 'id'>): Promise<string> {
     const userRef = push(ref(database, PATHS.users));
-    const userId = userRef.key!;
-    
+    const userId = userRef.key;
+    if (!userId) throw new Error('createUser: Firebase push() returned a null key');
+
     await set(userRef, {
       ...user,
       createdAt: Date.now()
@@ -237,8 +237,9 @@ export class FirebaseDatabase {
   static async saveLevel(level: Omit<FirebaseLevel, 'id'>, isUserLevel = true): Promise<string> {
     const path = isUserLevel ? `${PATHS.userLevels}/${level.authorId}` : PATHS.levels;
     const levelRef = push(ref(database, path));
-    const levelId = levelRef.key!;
-    
+    const levelId = levelRef.key;
+    if (!levelId) throw new Error('saveLevel: Firebase push() returned a null key');
+
     await set(levelRef, {
       ...level,
       createdAt: level.createdAt || Date.now(),
@@ -314,7 +315,8 @@ export class FirebaseDatabase {
 
   static async saveCourse(course: Omit<FirebaseCourse, 'id'>): Promise<string> {
     const courseRef = push(ref(database, PATHS.courses));
-    const courseId = courseRef.key!;
+    const courseId = courseRef.key;
+    if (!courseId) throw new Error('saveCourse: Firebase push() returned a null key');
 
     await set(courseRef, {
       ...course,
@@ -397,7 +399,7 @@ export class FirebaseDatabase {
   static async getLeaderboards(kind: LeaderboardKind): Promise<Record<string, FirebaseLeaderboardBoard>> {
     const snapshot = await get(ref(database, this.leaderboardPath(kind)));
     if (!snapshot.exists()) return {};
-    const raw = snapshot.val() as Record<string, FirebaseLeaderboardBoard>;
+    const raw = snapshot.val() as Record<string, Partial<FirebaseLeaderboardBoard>>;
     const result: Record<string, FirebaseLeaderboardBoard> = {};
     for (const [boardId, board] of Object.entries(raw)) {
       if (!board || typeof board !== 'object') continue;
@@ -405,9 +407,9 @@ export class FirebaseDatabase {
         id: boardId,
         kind,
         entries: board.entries ?? {},
-        createdAt: (board as { createdAt?: number }).createdAt ?? 0,
-        lastUpdated: (board as { lastUpdated?: number }).lastUpdated ?? 0
-      } as FirebaseLeaderboardBoard;
+        createdAt: board.createdAt ?? 0,
+        lastUpdated: board.lastUpdated ?? 0
+      };
     }
     return result;
   }

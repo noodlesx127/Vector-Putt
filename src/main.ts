@@ -1587,6 +1587,7 @@ function submitCourseLeaderboard(totalStrokes: number, totalTimeMs: number | nul
 let transitioning = false; // prevent double-advance while changing holes
 let lastAdvanceFromSunkMs = 0; // used to swallow trailing click after mousedown
 const CLICK_SWALLOW_MS = 180; // shorten delay for snappier feel
+let lastBounceSfxMs = 0; // throttle bounce SFX to avoid rapid-fire audio
 
 let previousGameState: GameState = 'menu';
 
@@ -2939,7 +2940,7 @@ canvas.addEventListener('mousemove', (e) => {
     levelEditor.handleMouseMove(e as MouseEvent, editorEnv);
     // Cursor: pointer over UI hotspots, crosshair for placement tools, default otherwise
     const hotspots = levelEditor.getUiHotspots();
-    const overUI = hotspots.some(hs => p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h);
+    const overUI = hotspots.some(hs => typeof hs !== 'string' && p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h);
     const tool = levelEditor.getSelectedTool();
     const wantsCrosshair = !overUI && (tool === 'tee' || tool === 'cup' || tool === 'post' || tool === 'wall' || tool === 'bridge' || tool === 'water' || tool === 'sand' || tool === 'hill');
     canvas.style.cursor = overUI ? 'pointer' : (wantsCrosshair ? 'crosshair' : 'default');

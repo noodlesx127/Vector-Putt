@@ -2,13 +2,37 @@
 // Handles Firebase<->main level format conversion, filesystem I/O,
 // schema validation, and combined level retrieval.
 
-import type { Level } from './types.js';
+import type { Level, Poly } from './types.js';
 import { getUserProfile, getUserId } from './UserIdentity.js';
 
 // --- Types ---
 
 export type SavedLevelV1 = { id: string; level: Level };
 export type LevelsDocV1 = { version: 1; levels: SavedLevelV1[] };
+
+/** A polygon point as stored in Firebase (object form). */
+export type FirebasePoint = { x: number; y: number };
+/** A polygon as stored in Firebase (array of {x,y} objects). */
+export type FirebasePoly = { points: FirebasePoint[] };
+
+/**
+ * Representation of a Level as it lives in Firebase.
+ * Polygon arrays use FirebasePoly (object points) instead of the main app's
+ * flat number[] Poly format.  Meta is expanded to include title/par.
+ */
+export type FirebaseLevel = Omit<Level, 'wallsPoly' | 'waterPoly' | 'sandPoly' | 'meta'> & {
+  wallsPoly?: FirebasePoly[];
+  waterPoly?: FirebasePoly[];
+  sandPoly?: FirebasePoly[];
+  meta?: {
+    authorId?: string;
+    authorName?: string;
+    created?: string;
+    modified?: string;
+    title?: string;
+    par?: number;
+  };
+};
 
 export type LevelSource = 'localStorage' | 'filesystem' | 'firebase';
 export type LevelEntry = {
@@ -29,8 +53,9 @@ interface LevelAdapterDeps {
   getFirebaseReady: () => boolean;
   getFirebaseManager: () => {
     levels: {
-      getAllLevels(userId: string | undefined): Promise<any[]>;
-      saveLevel(level: any, id: string, userId: string): Promise<string | void>;
+      getAllLevels(userId: string | undefined): Promise<unknown[]>;
+      // Accepts FirebaseLevel (or broader unknown) since this crosses the Firebase serialisation boundary.
+      saveLevel(level: unknown, id: string, userId: string): Promise<string | void>;
     };
   };
   isDevBuild: () => boolean;
@@ -76,44 +101,34 @@ export function adaptFirebaseLevelToMain(firebaseLevel: any): Level {
   return level;
 }
 
-export function adaptMainLevelToFirebase(mainLevel: Level): any {
-  const level = { ...mainLevel };
-  
-  // Convert polygon points from main app format number[] to Firebase format {x,y}[]
-  if (level.wallsPoly) {
-    (level as any).wallsPoly = level.wallsPoly.map((poly: any) => {
-      const points = [];
-      for (let i = 0; i < poly.points.length; i += 2) {
-        points.push({ x: poly.points[i], y: poly.points[i + 1] });
-      }
-      return { points };
-    });
+/** Convert a flat `number[]` Poly to the Firebase `{x,y}[]` FirebasePoly. */
+function polyToFirebase(poly: Poly): FirebasePoly {
+  const points: FirebasePoint[] = [];
+  for (let i = 0; i < poly.points.length; i += 2) {
+    points.push({ x: poly.points[i], y: poly.points[i + 1] });
   }
-  if (level.waterPoly) {
-    (level as any).waterPoly = level.waterPoly.map((poly: any) => {
-      const points = [];
-      for (let i = 0; i < poly.points.length; i += 2) {
-        points.push({ x: poly.points[i], y: poly.points[i + 1] });
-      }
-      return { points };
-    });
-  }
-  if (level.sandPoly) {
-    (level as any).sandPoly = level.sandPoly.map((poly: any) => {
-      const points = [];
-      for (let i = 0; i < poly.points.length; i += 2) {
-        points.push({ x: poly.points[i], y: poly.points[i + 1] });
-      }
-      return { points };
-    });
-  }
-  
-  // Move course/par info to meta
-  if (!level.meta) level.meta = {} as any;
-  (level.meta as any).title = level.course?.title;
-  (level.meta as any).par = level.par;
-  
-  return level;
+  return { points };
+}
+
+export function adaptMainLevelToFirebase(mainLevel: Level): FirebaseLevel {
+  // Build the FirebaseLevel by spreading the base level then overriding polygon fields.
+  const { wallsPoly, waterPoly, sandPoly, meta, ...rest } = mainLevel;
+
+  const firebaseLevel: FirebaseLevel = {
+    ...rest,
+    // Convert polygon points from main app format number[] to Firebase format {x,y}[]
+    wallsPoly: wallsPoly?.map(polyToFirebase),
+    waterPoly: waterPoly?.map(polyToFirebase),
+    sandPoly: sandPoly?.map(polyToFirebase),
+    // Merge existing meta with course/par fields for Firebase storage
+    meta: {
+      ...meta,
+      title: mainLevel.course?.title,
+      par: mainLevel.par,
+    },
+  };
+
+  return firebaseLevel;
 }
 
 // --- Level persistence (Firebase-backed) ---
@@ -123,7 +138,7 @@ export async function readLevelsDoc(): Promise<LevelsDocV1> {
   
   try {
     const userId = (getUserProfile().role === 'admin') ? undefined : getUserId();
-    const levelEntries = await _deps.getFirebaseManager().levels.getAllLevels(userId);
+    const levelEntries = await _deps.getFirebaseManager().levels.getAllLevels(userId) as Array<{ name: string; data: unknown }>;
     const savedLevels: SavedLevelV1[] = levelEntries.map(entry => ({
       id: entry.name,
       level: adaptFirebaseLevelToMain(entry.data)
@@ -305,7 +320,7 @@ export async function getAllLevels(): Promise<LevelEntry[]> {
   if (_deps.getFirebaseReady()) {
     try {
       const userId = (getUserProfile().role === 'admin') ? undefined : getUserId();
-      const firebaseLevels = await _deps.getFirebaseManager().levels.getAllLevels(userId);
+      const firebaseLevels = await _deps.getFirebaseManager().levels.getAllLevels(userId) as Array<{ name: string; data: unknown }>;
       for (const levelEntry of firebaseLevels) {
         allLevels.push({
           id: levelEntry.name,

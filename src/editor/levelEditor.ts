@@ -93,6 +93,7 @@ import {
   isPointWithinRect as _isPointWithinRect,
   type ContextMenuContext,
   type ContextMenuHotspot,
+  type ContextMenuAction,
 } from './editorContextMenu.js';
 
 // Local palette for the editor module (matches docs/PALETTE.md and main.ts)
@@ -301,6 +302,8 @@ export type EditorMenuItem =
 export type EditorHotspot =
   | { kind: 'tool'; tool: EditorTool; x: number; y: number; w: number; h: number }
   | { kind: 'action'; action: EditorAction; x: number; y: number; w: number; h: number }
+  | { kind: 'menu'; menu: EditorMenuId; x: number; y: number; w: number; h: number }
+  | { kind: 'menuItem'; menu: EditorMenuId; item: EditorMenuItem; x: number; y: number; w: number; h: number }
   | 'delete'
   | 'duplicate'
   | 'convertToPolygon'
@@ -2955,6 +2958,7 @@ class LevelEditorImpl implements LevelEditor {
 
     // Detect if click hits any UI menu/menuItem hotspot from last render
     const clickHitsMenu = this.uiHotspots.some(hs => (
+      typeof hs !== 'string' &&
       (hs.kind === 'menu' || hs.kind === 'menuItem') &&
       p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h
     ));
@@ -3477,6 +3481,7 @@ class LevelEditorImpl implements LevelEditor {
 
     // 2) UI hotspots (menus)
     for (const hs of this.uiHotspots) {
+      if (typeof hs === 'string') continue;
       if (p.x >= hs.x && p.x <= hs.x + hs.w && p.y >= hs.y && p.y <= hs.y + hs.h) {
         if (hs.kind === 'menu') {
           this.openEditorMenu = (this.openEditorMenu === hs.menu) ? null : hs.menu;

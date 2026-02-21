@@ -30,9 +30,9 @@ export function initOverlayManager(d: OverlayManagerDeps): void {
   // Register capture-phase event listeners for overlay input interception
   const canvas = _deps.getCanvas();
   window.addEventListener('keyup', swallowOverlayKey, true);
-  window.addEventListener('keypress', swallowOverlayKey as any, true);
-  document.addEventListener('keypress', swallowOverlayKey as any, true);
-  try { canvas.addEventListener('keypress', swallowOverlayKey as any, true); } catch {}
+  window.addEventListener('keypress', swallowOverlayKey, true);
+  document.addEventListener('keypress', swallowOverlayKey, true);
+  try { canvas.addEventListener('keypress', swallowOverlayKey, true); } catch {}
   canvas.addEventListener('mousedown', handleOverlayMouseDown, { capture: true });
   canvas.addEventListener('mousemove', handleOverlayMouseMove, { capture: true });
   canvas.addEventListener('mouseup', handleOverlayMouseUp, { capture: true });
@@ -137,6 +137,8 @@ export type UiOverlayState = {
   lastRecomputeAt?: number;
   // Prompt overlay custom label
   okLabel?: string;
+  // Annotation undo history
+  undoStack?: AnnotationData[];
 };
 
 // --- State ---
@@ -217,11 +219,11 @@ export async function showAnnotateScreenshot(file: File, opts: AnnotationOptions
             if (result) {
               // Convert annotations to level using new import function
               try {
-                const normOpts = {
+                const normOpts: AnnotationOptions = {
                   ...opts,
                   sourceWidth: canvas.width,
                   sourceHeight: canvas.height
-                } as any;
+                };
                 const level = importLevelFromAnnotations(result, normOpts);
                 resolve(level);
               } catch (err) {
@@ -232,7 +234,7 @@ export async function showAnnotateScreenshot(file: File, opts: AnnotationOptions
               resolve(null);
             }
           }
-        } as UiOverlayState;
+        };
       };
       
       img.onerror = () => {
@@ -738,12 +740,12 @@ export function handleOverlayMouseDown(e: MouseEvent): void {
               waterPoly: (uiOverlay.showWater === false) ? [] : (polys0.waterPoly || [])
             };
             uiOverlay.resolve?.({ thresholds: uiOverlay.thresholds, polys });
-            uiOverlay = { kind: 'none' } as any;
+            uiOverlay = { kind: 'none' };
             return;
           }
           if (a === 'cancel') {
             uiOverlay.resolve?.(null);
-            uiOverlay = { kind: 'none' } as any;
+            uiOverlay = { kind: 'none' };
             return;
           }
         }
@@ -754,8 +756,12 @@ export function handleOverlayMouseDown(e: MouseEvent): void {
           const action = hs.action || '';
           if (action.startsWith('tool_')) {
             // Tool selection
-            const tool = action.replace('tool_', '') as any;
-            uiOverlay.currentTool = tool;
+            const toolName = action.replace('tool_', '');
+            const validTools = ['select','walls','water','sand','hills','posts','fairway','tee','cup'] as const;
+            type ToolName = typeof validTools[number];
+            if ((validTools as readonly string[]).includes(toolName)) {
+              uiOverlay.currentTool = toolName as ToolName;
+            }
             return;
           }
           if (action === 'clear_all') {
@@ -1031,8 +1037,12 @@ export function handleOverlayMouseDown(e: MouseEvent): void {
         if (hs.kind === 'btn') {
           const action = hs.action || '';
           if (action.startsWith('filter_')) {
-            const f = action.replace('filter_', '') as any;
-            uiOverlay.loadFilter = f;
+            const filterName = action.replace('filter_', '');
+            const validFilters = ['all', 'built-in', 'user', 'local', 'cloud'] as const;
+            type FilterName = typeof validFilters[number];
+            if ((validFilters as readonly string[]).includes(filterName)) {
+              uiOverlay.loadFilter = filterName as FilterName;
+            }
             // Reset scrolling and selection when filter changes
             uiOverlay.scrollOffset = 0;
             uiOverlay.selectedLevelIndex = 0;
@@ -1160,7 +1170,7 @@ export function handleOverlayMouseMove(e: MouseEvent): void {
           uiOverlay.hoverLevelIndex = hs.index;
         } else if (hs.kind === 'btn') {
           const a = hs.action || '';
-          if (a === 'load' || a === 'play' || a === 'cancel') uiOverlay.hoverBtn = a as any;
+          if (a === 'load' || a === 'play' || a === 'cancel') uiOverlay.hoverBtn = a;
         }
         break;
       }
@@ -1632,7 +1642,7 @@ export function renderGlobalOverlays(): void {
       getOverlayHotspots().push({ kind: 'btn', index: 1, x: cxBtn, y: by, w: bw, h: bh });
     } else if (getUiOverlay().kind === 'importReview') {
       // Import Review overlay UI
-      const o: any = getUiOverlay() as any;
+      const o = getUiOverlay();
       const padSm = 10;
       const sectionW = panelW - pad * 2;
       let y = cy;
@@ -1646,7 +1656,7 @@ export function renderGlobalOverlays(): void {
           o.imageCanvas = cv;
         } catch {}
       }
-      const imgCv = o.imageCanvas as HTMLCanvasElement | undefined;
+      const imgCv = o.imageCanvas;
       const imgW = imgCv ? imgCv.width : 0;
       const imgH = imgCv ? imgCv.height : 0;
       // Preview rect (keep aspect)

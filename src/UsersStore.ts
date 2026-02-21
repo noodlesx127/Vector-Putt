@@ -25,6 +25,13 @@ function newId(): string {
 
 function deepClone<T>(o: T): T { return JSON.parse(JSON.stringify(o)); }
 
+/** Type guard: checks that an unknown value is a valid UsersDocV1. */
+function isUsersDocV1(value: unknown): value is UsersDocV1 {
+  if (!value || typeof value !== 'object') return false;
+  const obj = value as Record<string, unknown>;
+  return obj['version'] === 1 && Array.isArray(obj['users']);
+}
+
 const LS_KEY = 'vp.users';
 
 export class UsersStore {
@@ -45,7 +52,7 @@ export class UsersStore {
     try {
       const res = await fetch('/data/users.json', { cache: 'no-store' });
       if (res.ok) {
-        const doc = (await res.json()) as UsersDoc;
+        const doc: unknown = await res.json();
         this.applyImportedDoc(doc);
         this.saveToLocal();
         this.initialized = true;
@@ -62,10 +69,10 @@ export class UsersStore {
     try {
       const s = localStorage.getItem(LS_KEY);
       if (!s) return null;
-      const doc = JSON.parse(s) as UsersDoc;
-      if (!doc || (doc as any).version !== 1 || !Array.isArray((doc as any).users)) return null;
-      // Basic sanitize
-      const users = (doc as any).users.filter((u: any) => u && typeof u.id === 'string' && typeof u.name === 'string');
+      const doc: unknown = JSON.parse(s);
+      if (!isUsersDocV1(doc)) return null;
+      // Basic sanitize: keep only entries with required string fields.
+      const users = doc.users.filter(u => u && typeof u.id === 'string' && typeof u.name === 'string');
       return { version: 1, users };
     } catch {
       return null;
@@ -77,7 +84,7 @@ export class UsersStore {
       const doc: UsersDoc = { version: 1, users: this.users };
       localStorage.setItem(LS_KEY, JSON.stringify(doc));
     } catch (err) {
-      console.error('[UsersStore] Failed to save to localStorage:', err);
+      console.error(`[UsersStore] Failed to save to localStorage (key: ${LS_KEY}):`, err);
     }
   }
 
@@ -101,7 +108,7 @@ export class UsersStore {
     return deepClone(this.users).sort((a, b) => {
       const byDate = a.createdAt.localeCompare(b.createdAt);
       if (byDate !== 0) return byDate;
-      // Secondary sort by id for stable ordering when createdAt values are equal
+      // stable: secondary sort by id for deterministic ordering when createdAt values are equal
       return a.id.localeCompare(b.id);
     });
   }
@@ -163,16 +170,16 @@ export class UsersStore {
   }
 
   importFromJsonString(json: string): void {
-    let doc: UsersDoc;
-    try { doc = JSON.parse(json); } catch { throw new Error('Invalid JSON'); }
-    this.applyImportedDoc(doc);
+    let parsed: unknown;
+    try { parsed = JSON.parse(json); } catch { throw new Error('Invalid JSON'); }
+    this.applyImportedDoc(parsed);
     this.saveToLocal();
   }
 
-  private applyImportedDoc(doc: UsersDoc): void {
-    if (!doc || (doc as any).version !== 1 || !Array.isArray((doc as any).users)) throw new Error('Unsupported users document');
+  private applyImportedDoc(doc: unknown): void {
+    if (!isUsersDocV1(doc)) throw new Error('Unsupported users document');
     const users: UserRecord[] = [];
-    for (const raw of (doc as any).users) {
+    for (const raw of doc.users) {
       if (!raw || typeof raw.id !== 'string' || typeof raw.name !== 'string') continue;
       const role: UserRole = raw.role === 'admin' ? 'admin' : 'user';
       const enabled = !!raw.enabled;

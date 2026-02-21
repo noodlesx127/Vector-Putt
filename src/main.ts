@@ -1151,7 +1151,6 @@ async function playUserLevel(level: UserLevelEntry): Promise<void> {
     // Set up single-level play mode
     singleLevelMode = true;
     freshStart = true;
-    gameState = 'play';
     currentLevelIndex = 0;
     courseScores = [];
     courseTimes = [];
@@ -1161,7 +1160,7 @@ async function playUserLevel(level: UserLevelEntry): Promise<void> {
     activeCourseId = null;
     setSummaryOrigin('userLevels');
 
-    // Load level data directly
+    // Load level data directly; loadLevel() sets gameState = 'play' as its final step (G4-01).
     await loadLevelFromData(levelData);
   } catch (error) {
     console.error('Failed to play user level:', error);
@@ -1431,14 +1430,12 @@ async function testLevelFromEditor(levelData: any): Promise<void> {
     singleLevelMode = true;
     freshStart = true;
     
-    // Switch to play mode
-    gameState = 'play';
     currentLevelIndex = 0;
     courseScores = [];
     courseTimes = [];
     courseStartMs = null;
     
-    // Load the test level
+    // Load the test level; loadLevel() sets gameState = 'play' as its final step (G4-02).
     await loadLevel(tempPath);
     
     showUiToast(`Testing: ${testLevel.course.title} (Press Esc to return to editor)`);
@@ -1770,7 +1767,9 @@ async function startCourseFromFile(courseJsonPath: string): Promise<void> {
         loadLevel(levelPaths[0]),
         (levelPaths[1] ? fetch(levelPaths[1]).then((r) => r.json()).then((lvl: Level) => { levelCache.set(levelPaths[1], lvl); }).catch(() => { /* non-critical prefetch: failure is safe to ignore, level will be fetched on demand */ }) : Promise.resolve())
       ]);
-      // Set state to play after content is ready
+      // Set state to play after content is ready.
+      // loadLevel() already sets gameState = 'play' internally; this re-assignment
+      // is explicit confirmation that the outer course-start path also expects play state.
       gameState = 'play';
     }
   } catch (err: unknown) {

@@ -2,6 +2,28 @@
 
 This file tracks current focus, next steps, decisions, and planned work. Completed/Changed/Fixes are recorded in `CHANGELOG.md`.
 
+## Current Focus (2026-02-20)
+- Firebase service layer bug sweep — all P1/E2/F3 confirmed bugs now resolved
+
+## Progress (2026-02-20)
+- **Bug Sweep — Firebase Service Layer (P1/E2/F3) — COMPLETE**: all confirmed bugs from the BUG_SWEEP.md phase-1/2/3 triage that target the Firebase service layer have been fixed and verified:
+  - **P1-06**: Replaced three unsafe `.key!` non-null assertions in `database.ts` (`createUser`, `saveLevel`, `saveCourse`) with explicit guards that throw descriptive errors if Firebase returns a null key.
+  - **P1-07**: Guarded `Map.get()` results in `DatabaseCleanup.ts` user and level buckets (both loops).
+  - **P1-08**: Added null guard in `FirebaseLeaderboardStore.updateBoard` for undefined transaction entry.
+  - **P1-09**: `getAllUserLevels` properly declared as a static method on `FirebaseDatabase`; `FirebaseLevelStore` uses a `typeof` runtime check for the graceful fallback path.
+  - **P1-10 to P1-15**: All `as any` casts removed from `FirebaseUsersStore`, `FirebaseCourseStore`, and `FirebaseScoreStore`.
+  - **P1-16**: Removed redundant `as any` casts on leaderboard board property access in `database.ts`.
+  - **P1-17 / F3-14**: Removed catch-all index signature from `FirebaseSettings` interface.
+  - **P1-18 / F3-13**: `FirebaseLevel.data` typed as `unknown`; `isLevel()` type guard added and all consumers pass data through the guard before use.
+  - **E2-21**: Added `console.error` logging to `migrateFromLocalStorage` catch block in `FirebaseUsersStore`.
+  - **E2-22**: Added `console.warn` + local ID fallback to `addUser` when Firebase write fails.
+  - **F3-05**: Added non-atomicity warning comments and start/end timestamp logging to `DatabaseCleanup.cleanup()`.
+  - **F3-06**: Gated `adminCleanup` global exposure to DEV environments with verified admin role.
+  - **F3-07**: Added security documentation and caller-verification comments to `DatabaseCleanup.cleanup()`.
+  - **F3-15**: `isTestRecord` now only matches `record.isTest === true`; removed `/dev/i` pattern.
+  - **F3-16**: Added per-deletion `console.warn` audit log for orphaned level removals.
+  - All 196 tests pass; production build succeeds.
+
 ## Current Focus (2025-09-24)
 - UI consistency and editor info surfaces (Info Bar + Help overlay)
 - Play Area Visual Refresh (render-only plan)

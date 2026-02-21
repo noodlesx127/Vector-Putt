@@ -215,6 +215,19 @@ export class DatabaseCleanup {
             const liveUsers = await FirebaseDatabase.getUsers();
             const liveValidIds = new Set(liveUsers.map(u => u.id));
             if (!liveValidIds.has(level.authorId)) {
+              // Re-validate: the user snapshot may be stale; check once more before deleting.
+              // This guards against TOCTOU: a user created between the snapshot and this point
+              // would otherwise have their levels incorrectly treated as orphaned.
+              const userStillExists = await FirebaseDatabase.getUser(level.authorId)
+                .then(u => u !== null)
+                .catch(() => false);
+              if (userStillExists) {
+                console.warn(
+                  '[DatabaseCleanup] authorId appeared orphaned but user exists (stale snapshot); skipping:',
+                  level.authorId,
+                );
+                continue;
+              }
               if (!options.dryRun) {
                 await FirebaseDatabase.deleteLevel(level.id);
               }
@@ -264,7 +277,7 @@ export class DatabaseCleanup {
               try {
                 data = validateLevelData(level.data);
               } catch {
-                data = { tee: { x: 100, y: 100 }, cup: { x: 500, y: 300, r: 15 } };
+                data = { tee: { x: 100, y: 100 }, cup: { x: 500, y: 300, r: 20 } };
                 dataFixed = true;
               }
 

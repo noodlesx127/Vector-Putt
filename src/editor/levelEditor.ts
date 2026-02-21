@@ -1906,7 +1906,7 @@ class LevelEditorImpl implements LevelEditor {
     // Suggested cup markers (transient)
     if (this.suggestedCupCandidates && this.suggestedCupCandidates.length > 0) {
       ctx.save();
-      ctx.font = '12px Arial';
+      ctx.font = '12px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       for (let i = 0; i < this.suggestedCupCandidates.length; i++) {
@@ -2064,7 +2064,7 @@ class LevelEditorImpl implements LevelEditor {
       const cellW = size / cols;
       const cellH = size / 2;
       
-      ctx.font = '14px Arial';
+      ctx.font = '14px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       
@@ -2079,7 +2079,7 @@ class LevelEditorImpl implements LevelEditor {
       }
       
       // Instructions
-      ctx.font = '12px Arial';
+      ctx.font = '12px system-ui, sans-serif';
       ctx.fillStyle = '#ffffff';
       ctx.fillText('Click radius', picker.x, picker.y + size/2 + 15);
     }
@@ -2112,7 +2112,7 @@ class LevelEditorImpl implements LevelEditor {
         { dir: 'SE', x: x + size - pad - 16, y: y + size - pad - 16, label: '↘' }
       ];
       
-      ctx.font = '20px Arial';
+      ctx.font = '20px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       
@@ -2122,7 +2122,7 @@ class LevelEditorImpl implements LevelEditor {
       }
       
       // Instructions
-      ctx.font = '12px Arial';
+      ctx.font = '12px system-ui, sans-serif';
       ctx.fillStyle = '#ffffff';
       ctx.fillText('Click direction', picker.x, picker.y + size/2 + 15);
     }
@@ -2149,7 +2149,7 @@ class LevelEditorImpl implements LevelEditor {
         { dir: 'E', cx: x + size - pad, cy: y + mid, label: '→' }
       ];
 
-      ctx.font = '20px Arial';
+      ctx.font = '20px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
@@ -2159,7 +2159,7 @@ class LevelEditorImpl implements LevelEditor {
         ctx.fillText(opt.label, opt.cx, opt.cy);
       }
 
-      ctx.font = '12px Arial';
+      ctx.font = '12px system-ui, sans-serif';
       ctx.fillStyle = '#ffffff';
       const desc = describeOneWayOrientation(picker.selectedDir);
       ctx.fillText(desc, picker.x, y + size + 14);

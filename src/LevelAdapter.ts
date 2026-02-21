@@ -72,15 +72,41 @@ export function initLevelAdapter(deps: LevelAdapterDeps): void {
 export function adaptFirebaseLevelToMain(firebaseLevel: any): Level {
   const level = { ...firebaseLevel };
   
-  // Convert polygon points from Firebase format {x,y}[] to main app format number[]
+  // Convert polygon points from Firebase format to main app flat number[] format.
+  // Firebase may store polygons as:
+  //   A) { points: number[] }  — flat pairs (current live DB format)
+  //   B) { points: {x,y}[] }  — object pairs (older serialisation)
+  //   C) number[]              — bare flat array (defensive)
+  // In all cases we produce { points: number[] } with only finite numeric values.
   const normalizePoly = (arr: any[]) => arr.map((poly: any) => {
-    const pts = poly?.points ?? [];
-    if (Array.isArray(pts) && pts.length > 0 && typeof pts[0] === 'number') {
-      // Already number[]
-      return { points: pts };
+    // Case C: bare flat number array stored directly as the polygon entry
+    if (Array.isArray(poly) && (poly.length === 0 || typeof poly[0] === 'number')) {
+      return { points: poly.filter((n: any) => typeof n === 'number' && isFinite(n)) };
     }
-    // Assume array of {x,y}
-    return { points: Array.isArray(pts) ? pts.flatMap((p: any) => [p.x, p.y]) : [] };
+
+    const pts = poly?.points ?? [];
+
+    if (!Array.isArray(pts)) return { points: [] };
+
+    if (pts.length === 0) return { points: [] };
+
+    if (typeof pts[0] === 'number') {
+      // Case A: already flat number[] — filter out any non-finite values
+      return { points: (pts as any[]).filter((n: any) => typeof n === 'number' && isFinite(n)) };
+    }
+
+    // Case B: array of {x,y} objects — flatten to [x0,y0,x1,y1,...] filtering invalid pairs
+    const flat: number[] = [];
+    for (const p of pts as any[]) {
+      const x = p?.x;
+      const y = p?.y;
+      if (typeof x === 'number' && isFinite(x) && typeof y === 'number' && isFinite(y)) {
+        flat.push(x, y);
+      } else {
+        console.warn('[LevelAdapter] skipping invalid polygon point:', p);
+      }
+    }
+    return { points: flat };
   });
   if (Array.isArray(level.wallsPoly)) level.wallsPoly = normalizePoly(level.wallsPoly);
   if (Array.isArray(level.waterPoly)) level.waterPoly = normalizePoly(level.waterPoly);
@@ -101,11 +127,25 @@ export function adaptFirebaseLevelToMain(firebaseLevel: any): Level {
   return level;
 }
 
-/** Convert a flat `number[]` Poly to the Firebase `{x,y}[]` FirebasePoly. */
+/** Convert a flat `number[]` Poly to the Firebase `{x,y}[]` FirebasePoly.
+ * Guards against odd-length input: if the array has an odd number of elements,
+ * the last element is dropped and a warning is emitted to prevent `{y: undefined}`
+ * being silently written to Firebase.
+ */
 function polyToFirebase(poly: Poly): FirebasePoly {
+  const pts = poly.points;
+  if (pts.length % 2 !== 0) {
+    console.warn('[LevelAdapter] polygon has odd number of points; truncating last:', pts.length);
+  }
   const points: FirebasePoint[] = [];
-  for (let i = 0; i < poly.points.length; i += 2) {
-    points.push({ x: poly.points[i], y: poly.points[i + 1] });
+  for (let i = 0; i + 1 < pts.length; i += 2) {
+    const x = pts[i];
+    const y = pts[i + 1];
+    if (typeof x === 'number' && isFinite(x) && typeof y === 'number' && isFinite(y)) {
+      points.push({ x, y });
+    } else {
+      console.warn('[LevelAdapter] skipping non-finite polygon point pair at index', i, ':', x, y);
+    }
   }
   return { points };
 }

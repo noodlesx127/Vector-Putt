@@ -219,6 +219,29 @@ export class FirebaseLevelStore {
     }
   }
 
+  // Get a single level entry by its Firebase Push ID (checks user path first, then public)
+  async getLevelById(levelId: string, userId?: string): Promise<LevelEntry | null> {
+    try {
+      const level = await FirebaseDatabase.getLevel(levelId, userId);
+      if (!level) return null;
+      if (!isLevel(level.data)) {
+        console.warn('[FirebaseLevelStore] getLevelById: invalid level data for', levelId);
+        return null;
+      }
+      return {
+        name: level.id,
+        title: level.title || 'Untitled Level',
+        author: level.authorName || 'Unknown',
+        data: level.data,
+        source: 'firebase',
+        lastModified: level.lastModified,
+      };
+    } catch (error) {
+      console.error('getLevelById failed for', levelId, error);
+      return null;
+    }
+  }
+
   // Load a specific level
   async loadLevel(levelId: string, userId?: string): Promise<Level | null> {
     try {

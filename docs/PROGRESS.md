@@ -3,7 +3,55 @@
 This file tracks current focus, next steps, decisions, and planned work. Completed/Changed/Fixes are recorded in `CHANGELOG.md`.
 
 ## Current Focus (2026-02-21)
+- UI Consistency Audit complete — text truncation, font standardization, border unification.
+- Wave 6 Monolith Refactor complete — all 12 planned module extractions done.
 - UI/UX Audit complete — all 9 items from `docs/UI_AUDIT.md` addressed.
+
+## Progress (2026-02-21) — UI Consistency Audit Fixes
+
+Comprehensive pass over all Canvas-rendered UI to enforce the design system from `docs/specs/UI_Design.md` and `docs/specs/PALETTE.md`.
+
+**New utility:**
+- `src/canvasUtils.ts` — central `truncateText(ctx, text, maxWidth)` helper; all constrained `fillText` calls now use it.
+
+**`src/main.ts`:**
+- All panel/modal titles standardized to `bold 24px system-ui, sans-serif`, centered.
+- All panel `strokeRect` borders unified to `#cfd2cf` / `1.5px`.
+- Truncation guards added to: HUD hole/strokes text, course select list items, user levels list items, user admin list items, load level list items.
+
+**`src/OverlayManager.ts`:**
+- `truncateText` applied to toast messages, list item labels, search input display, metadata rows, course browser items.
+- All remaining `lineWidth = 1.2` values corrected to `1` (input fields) or `1.5` (buttons/modals).
+
+**`src/SummaryScreen.ts`:**
+- `truncateText` applied to player name, course title, and level title metadata lines.
+
+**`src/editor/levelEditor.ts`:**
+- All in-canvas mini-picker labels (`12px Arial`, `14px Arial`, `20px Arial`) replaced with `system-ui, sans-serif` equivalents.
+
+**Verification:** 196/196 tests pass. Production build clean.
+
+## Progress (2026-02-21) — Wave 6 Monolith Refactor: all 12 extractions complete
+
+All modules from `docs/plans/plan-remaining.md` have been extracted and wired up. Both `src/main.ts` (~6,800 lines) and `src/editor/levelEditor.ts` (~5,700 lines) now delegate to focused submodules.
+
+**Extracted modules (main.ts):**
+- `src/LevelThumbnail.ts` (M7) — off-screen thumbnail generation with in-flight guard
+- `src/UserIdentity.ts` (M4) — localStorage + Firebase score persistence
+- `src/GameSettingsPanel.ts` (M6) — physics tuning state and constants
+- `src/LevelAdapter.ts` (M3) — level data transformation
+- `src/LeaderboardsAdmin.ts` (M2) — leaderboard admin UI and actions
+- `src/SummaryScreen.ts` (M5) — post-game summary rendering and navigation
+- `src/OverlayManager.ts` (M1) — modal and toast orchestration
+
+**Extracted modules (levelEditor.ts):**
+- `src/editor/editorUndoRedo.ts` (E3) — undo/redo history stack
+- `src/editor/editorGeometry.ts` (E1) — snap and geometry math utilities
+- `src/editor/editorOverlay.ts` (E5) — overlay image state and rendering
+- `src/editor/editorClipboard.ts` (E2) — copy/cut/paste/align/distribute
+- `src/editor/editorSaveLoad.ts` (E4) — Firebase save/load/test/course-creator
+
+All 196 tests pass. Production build is clean (build warnings are pre-existing, non-blocking).
 
 ## Progress (2026-02-21) — UI/UX Audit: all 9 audit items resolved (A-01 through A-09)
 

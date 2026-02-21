@@ -191,6 +191,8 @@ import {
   circleSegmentResolve,
 } from './PhysicsEngine.js';
 
+import { truncateText } from './canvasUtils.js';
+
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 
@@ -285,6 +287,8 @@ function formatLeaderboardTime(timeMs?: number): string {
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
+
+
 function drawLeaderboardPanel(
   renderCtx: CanvasRenderingContext2D,
   options: {
@@ -339,10 +343,11 @@ function drawLeaderboardPanel(
       }
       renderCtx.textAlign = 'left';
       const nameText = `${row.rank}. ${row.username}`;
-      renderCtx.fillText(nameText, x + pad, rowY);
-      renderCtx.textAlign = 'right';
       const timeText = formatLeaderboardTime(row.timeMs);
       const detailText = timeText ? `${row.strokes} • ${timeText}` : `${row.strokes}`;
+      const detailW = renderCtx.measureText(detailText).width;
+      renderCtx.fillText(truncateText(renderCtx, nameText, width - pad * 2 - detailW - 8), x + pad, rowY);
+      renderCtx.textAlign = 'right';
       renderCtx.fillText(detailText, x + width - pad, rowY);
       rowY += rowHeight;
       renderCtx.fillStyle = '#ffffff';
@@ -1826,7 +1831,13 @@ async function loadCoursesFromFirebase(): Promise<void> {
       getUserProfile()?.role === 'admin',
     );
     const devEntries = devLevelsEntry.filter((e: any) => {
-      try { return (e?.data?.meta?.authorId === SYSTEM_AUTHOR_ID) || (e?.author === SYSTEM_AUTHOR_NAME); } catch { return false; }
+      try {
+        return (
+          (e?.data?.meta?.authorId === SYSTEM_AUTHOR_ID) ||
+          (e?.author === SYSTEM_AUTHOR_NAME) ||
+          (e?.author === 'Dev')
+        );
+      } catch { return false; }
     });
     
     if (devEntries.length > 0) {
@@ -1859,31 +1870,70 @@ async function startDevCourseFromFirebase(): Promise<void> {
     getUserId() ?? undefined,
     getUserProfile()?.role === 'admin',
   );
-  // Heuristic: Dev/bundled levels authored by system
+  // Heuristic: Dev/bundled levels authored by system.
+  // Also accept 'Dev' as authorName — the live DB stores it that way (DB-03).
   const devEntries = entries.filter((e: any) => {
-    try { return (e?.data?.meta?.authorId === SYSTEM_AUTHOR_ID) || (e?.author === SYSTEM_AUTHOR_NAME); } catch { return false; }
+    try {
+      return (
+        (e?.data?.meta?.authorId === SYSTEM_AUTHOR_ID) ||
+        (e?.author === SYSTEM_AUTHOR_NAME) ||
+        (e?.author === 'Dev')
+      );
+    } catch { return false; }
   });
   if (devEntries.length === 0) {
+    if (entries.length > 0) {
+      console.warn(
+        '[Dev Levels] No system levels matched filter. entries[0].author =',
+        entries[0]?.author,
+        'entries[0].data?.meta?.authorId =',
+        entries[0]?.data?.meta?.authorId,
+      );
+    }
     showUiToast('No dev levels found in Firebase', 3000);
     return;
   }
-  const devLevels = devEntries.map((entry: any) => adaptFirebaseLevelToMain(entry.data));
-  // Start course with dev levels
-  levelPaths = devLevels.map((_, i) => `dev:level${i}`);
+
+  // Build coupled slots using real Firebase Push IDs as both cache keys and board IDs.
+  // This eliminates the synthetic `dev:levelN` keys and the index-skew risk (DB-01).
+  let droppedCount = 0;
+  const devSlots = devEntries
+    .map((entry: any) => {
+      const id: string | undefined = entry?.name;
+      if (!id) {
+        droppedCount++;
+        return null;
+      }
+      return { pushId: id, level: adaptFirebaseLevelToMain(entry.data) };
+    })
+    .filter((s): s is { pushId: string; level: Level } => s !== null);
+
+  if (droppedCount > 0) {
+    console.warn(
+      `[Dev Levels] ${droppedCount} entry/entries had no Push ID (entry.name undefined) and were skipped.`,
+    );
+  }
+
+  if (devSlots.length === 0) {
+    showUiToast('No dev levels found in Firebase', 3000);
+    return;
+  }
+
+  // Use real Push IDs as both cache keys and board IDs — no separate array needed.
+  levelPaths = devSlots.map(s => s.pushId);
   activeCourseId = null;
-  levelBoardIds = devEntries.map((entry: any) => entry?.name ?? null);
-  devLevels.forEach((level, i) => levelCache.set(`dev:level${i}`, level));
+  levelBoardIds = devSlots.map(s => s.pushId);
+  devSlots.forEach(s => levelCache.set(s.pushId, s.level));
   freshStart = true;
-  courseScores = [];
-  courseTimes = [];
-  coursePars = [];
-  courseStartMs = null;
+  courseScores = new Array(devSlots.length).fill(0);
+  courseTimes = new Array(devSlots.length).fill(0);
+  coursePars = devSlots.map(s => s.level.par || 3);
+  courseStartMs = Date.now();
   holeStartMs = null;
   courseLeaderboardCourseId = null;
   courseLeaderboardRows = [];
   courseLeaderboardLoading = false;
   courseLeaderboardRequestToken = null;
-  coursePars = [];
   currentLevelIndex = 0;
   singleLevelMode = false;
   setSummaryOrigin('courseSelect');
@@ -1898,49 +1948,69 @@ async function startFirebaseCourse(courseData: any): Promise<void> {
     console.warn('Firebase not ready; cannot load Firebase course');
     return;
   }
-  
+
   try {
     // Load levels for this course
-    const levelIds = courseData.levelIds || [];
+    const levelIds: string[] = courseData.levelIds || [];
     if (levelIds.length === 0) {
       showUiToast('Course has no levels', 3000);
       return;
     }
-    
-    // Load all levels once, then find the ones we need in order
-    const allLevels = await firebaseManager.levels.getAllLevels(
-      getUserId() ?? undefined,
-      getUserProfile()?.role === 'admin',
-    );
-    const levels = [];
-    
-    for (const levelId of levelIds) {
-      try {
-        const levelEntry = allLevels.find(l => l.name === levelId);
-        if (levelEntry) {
-          levels.push(adaptFirebaseLevelToMain(levelEntry.data));
-        } else {
-          console.warn('Level not found:', levelId);
-        }
-      } catch (e) {
-        console.warn('Failed to adapt level', levelId, e);
+
+    // DB-04: Validate that each levelId looks like a Firebase Push ID before fetching.
+    // Firebase Push IDs are exactly 20 chars, always start with '-', using base64url chars.
+    const PUSH_ID_RE = /^-[A-Za-z0-9_-]{19}$/;
+    const validIds = levelIds.filter((id: string) => {
+      if (!PUSH_ID_RE.test(id)) {
+        console.warn('[course] invalid levelId format (expected Firebase Push ID):', id);
+        return false;
       }
+      return true;
+    });
+
+    if (validIds.length === 0) {
+      showUiToast('Course has no valid level IDs', 3000);
+      return;
     }
-    
-    if (levels.length === 0) {
+
+    // Load each level individually in parallel (DB-02).
+    // This replaces the bulk getAllLevels + find pattern that caused index skew when
+    // a level failed to load (the allLevels array was unfiltered but levels[] was filtered).
+    const results = await Promise.all(
+      validIds.map(async (id: string) => {
+        try {
+          const entry = await firebaseManager.levels.getLevelById(id, getUserId() ?? undefined);
+          if (!entry) {
+            console.warn('[course] level not found:', id);
+            return null;
+          }
+          return { pushId: id, level: adaptFirebaseLevelToMain(entry.data) };
+        } catch (e) {
+          console.warn('[course] failed to load level', id, e);
+          return null;
+        }
+      })
+    );
+
+    // Only keep successfully loaded levels, preserving their original order.
+    const levelSlots = results.filter(
+      (s): s is { pushId: string; level: Level } => s !== null,
+    );
+
+    if (levelSlots.length === 0) {
       showUiToast('Failed to load course levels', 3000);
       return;
     }
-    
-    // Start course with Firebase levels
-    levelPaths = levels.map((_, i) => `course:${courseData.id}:${i}`);
+
+    // Use real Push IDs as both cache keys and board IDs — no index skew possible (DB-01).
+    levelPaths = levelSlots.map(s => s.pushId);
     activeCourseId = courseData.id || null;
-    levelBoardIds = levelIds.map((id: string) => id || null);
-    levels.forEach((level, i) => levelCache.set(`course:${courseData.id}:${i}`, level));
+    levelBoardIds = levelSlots.map(s => s.pushId);
+    levelSlots.forEach(s => levelCache.set(s.pushId, s.level));
     freshStart = true;
-    courseScores = new Array(levels.length).fill(0);
-    courseTimes = new Array(levels.length).fill(0);
-    coursePars = levels.map(level => level.par || 3);
+    courseScores = new Array(levelSlots.length).fill(0);
+    courseTimes = new Array(levelSlots.length).fill(0);
+    coursePars = levelSlots.map(s => s.level.par || 3);
     courseStartMs = Date.now();
     holeStartMs = null;
     courseLeaderboardCourseId = null;
@@ -1949,10 +2019,11 @@ async function startFirebaseCourse(courseData: any): Promise<void> {
     courseLeaderboardRequestToken = null;
     currentLevelIndex = 0;
     singleLevelMode = false;
+    setSummaryOrigin('courseSelect');
     gameState = 'loading';
     await loadLevel(levelPaths[0]);
     gameState = 'play';
-    
+
   } catch (error) {
     console.error('Failed to start Firebase course:', error);
     showUiToast('Failed to load course', 3000);
@@ -3989,7 +4060,7 @@ function draw(): void {
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.font = '32px system-ui, sans-serif';
+    ctx.font = 'bold 32px system-ui, sans-serif';
     ctx.fillText('Vector Putt', p.x + p.w / 2, p.y + p.pad);
     // Illustration inside panel
     (function drawMainMenuGraphic() {
@@ -4086,7 +4157,7 @@ function draw(): void {
     const showingPlaceholder = !getIsEditingUserName() && nameText.trim().length === 0;
     ctx.globalAlpha = showingPlaceholder ? 0.6 : 1;
     const displayText = showingPlaceholder ? placeholder : nameText;
-    ctx.fillText(displayText, nr.x + 8, nr.y + nr.h/2 + 0.5);
+    ctx.fillText(truncateText(ctx, displayText, nr.w - 16), nr.x + 8, nr.y + nr.h/2 + 0.5);
     ctx.globalAlpha = 1;
     // Blinking caret when editing (draw at end of current text)
     if (getIsEditingUserName()) {
@@ -4128,7 +4199,7 @@ function draw(): void {
     ctx.fillRect(s.x, s.y, s.w, s.h);
     ctx.strokeRect(s.x, s.y, s.w, s.h);
     ctx.fillStyle = '#ffffff';
-    ctx.font = '18px system-ui, sans-serif';
+    ctx.font = '14px system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.globalAlpha = canStart ? 1 : 0.5;
     ctx.fillText('Start', s.x + s.w/2, s.y + s.h/2 + 0.5);
@@ -4141,7 +4212,7 @@ function draw(): void {
     ctx.fillRect(le.x, le.y, le.w, le.h);
     ctx.strokeRect(le.x, le.y, le.w, le.h);
     ctx.fillStyle = '#ffffff';
-    ctx.font = '18px system-ui, sans-serif';
+    ctx.font = '14px system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.globalAlpha = canStart ? 1 : 0.5;
     ctx.fillText('Level Editor', le.x + le.w/2, le.y + le.h/2 + 0.5);
@@ -4153,7 +4224,7 @@ function draw(): void {
     ctx.fillRect(o.x, o.y, o.w, o.h);
     ctx.strokeRect(o.x, o.y, o.w, o.h);
     ctx.fillStyle = '#ffffff';
-    ctx.font = '18px system-ui, sans-serif';
+    ctx.font = '14px system-ui, sans-serif';
     ctx.fillText('Options', o.x + o.w/2, o.y + o.h/2 + 0.5);
     // Changelog button bottom-right
     const cg = getMainChangelogRect();
@@ -4288,7 +4359,7 @@ function draw(): void {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(btnX, y, btnW, btnH);
       ctx.fillStyle = '#ffffff';
-      ctx.font = '18px system-ui, sans-serif';
+      ctx.font = '14px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, btnX + btnW/2, y + btnH/2 + 0.5);
@@ -4428,7 +4499,7 @@ function draw(): void {
     
     ctx.fillStyle = 'rgba(100,150,200,0.80)';
     ctx.fillRect(saveX, by, btnW, btnH);
-    ctx.strokeStyle = 'rgba(100,150,200,1)'; ctx.lineWidth = 1; ctx.strokeRect(saveX, by, btnW, btnH);
+    ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(saveX, by, btnW, btnH);
     ctx.fillStyle = '#ffffff'; ctx.fillText('Save', saveX + btnW/2, by + btnH/2 + 0.5);
     getGameSettingsHotspots().push({ kind: 'save', x: saveX, y: by, w: btnW, h: btnH });
     
@@ -4447,7 +4518,7 @@ function draw(): void {
     ctx.fillStyle = 'rgba(0,0,0,0.85)';
     ctx.fillRect(panelX, panelY, panelW, panelH);
     ctx.strokeStyle = '#cfd2cf';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(panelX, panelY, panelW, panelH);
     
     // Title
@@ -4473,7 +4544,7 @@ function draw(): void {
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.fillRect(listX, listY, listW, listH);
     ctx.strokeStyle = '#cfd2cf';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(listX, listY, listW, listH);
     
     // Render visible levels
@@ -4492,11 +4563,12 @@ function draw(): void {
       ctx.font = '16px system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(level.title, listX + 10, itemY + 8);
+      ctx.fillText(truncateText(ctx, level.title, listW - 90), listX + 10, itemY + 8);
       
       ctx.font = '12px system-ui, sans-serif';
       ctx.fillStyle = '#cccccc';
-      ctx.fillText(`by ${level.author} • ${new Date(level.lastModified || 0).toLocaleDateString()}`, listX + 10, itemY + 26);
+      const authorLine = `by ${level.author} • ${new Date(level.lastModified || 0).toLocaleDateString()}`;
+      ctx.fillText(truncateText(ctx, authorLine, listW - 90), listX + 10, itemY + 26);
       
       // Delete button
       const delBtnW = 60, delBtnH = 24;
@@ -4581,10 +4653,10 @@ function draw(): void {
 
     // Header
     ctx.fillStyle = '#ffffff';
-    ctx.font = '20px system-ui, sans-serif';
-    ctx.textAlign = 'left';
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.fillText('Users', px + pad, py + pad);
+    ctx.fillText('Users', px + panelW / 2, py + pad);
 
     // Search box (top-right)
     const searchW = 220, searchH = 28;
@@ -4654,7 +4726,7 @@ function draw(): void {
       // name
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.fillText(u.name || '(unnamed)', listX + 10, y + rowH/2);
+      ctx.fillText(truncateText(ctx, u.name || '(unnamed)', listW - 60), listX + 10, y + rowH/2);
       // role pill
       const role = u.role || 'user';
       ctx.fillStyle = role === 'admin' ? '#ffd700' : '#cfd2cf';
@@ -4686,7 +4758,7 @@ function draw(): void {
     ctx.fillText('Selected', rightX + 12, rightY + 10);
     const sel = filtered[usersState.selectedIndex];
     if (sel) {
-      ctx.font = '20px system-ui, sans-serif'; ctx.fillText(sel.name || '(unnamed)', rightX + 12, rightY + 36);
+      ctx.font = '20px system-ui, sans-serif'; ctx.fillText(truncateText(ctx, sel.name || '(unnamed)', rightW - 24), rightX + 12, rightY + 36);
       ctx.font = '14px system-ui, sans-serif';
       ctx.fillText(`Role: ${sel.role}`, rightX + 12, rightY + 64);
       ctx.fillText(`Status: ${sel.enabled ? 'Active' : 'Disabled'}`, rightX + 12, rightY + 84);
@@ -4763,10 +4835,10 @@ function draw(): void {
     
     // Title
     ctx.fillStyle = '#ffffff';
-    ctx.font = '20px system-ui, sans-serif';
-    ctx.textAlign = 'left';
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.fillText('Select Course', px + pad, py + pad);
+    ctx.fillText('Select Course', px + panelW / 2, py + pad);
     
     let contentY = py + pad + 32;
     
@@ -4831,7 +4903,7 @@ function draw(): void {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       const courseText = `${course.title} (${course.levelCount} levels)`;
-      ctx.fillText(courseText, rowX + 12, rowY + (rowHeight - 2) / 2);
+      ctx.fillText(truncateText(ctx, courseText, rowW - 24), rowX + 12, rowY + (rowHeight - 2) / 2);
       
       // Add hotspot for course selection
       getCourseSelectHotspots().push({ kind: 'courseItem', index: actualIndex, x: rowX, y: rowY, w: rowW, h: rowHeight - 2 });
@@ -4847,7 +4919,7 @@ function draw(): void {
     ctx.fillText('Selected Course', rightX + 12, rightY + 10);
     const selCourse = courses[courseSelectState.selectedCourseIndex] || null;
     if (selCourse) {
-      ctx.font = '20px system-ui, sans-serif'; ctx.fillText(selCourse.title || 'Untitled', rightX + 12, rightY + 36);
+      ctx.font = '20px system-ui, sans-serif'; ctx.fillText(truncateText(ctx, selCourse.title || 'Untitled', rightW - 24), rightX + 12, rightY + 36);
       ctx.font = '14px system-ui, sans-serif';
       const createdAny: any = (selCourse as any);
       const createdVal = createdAny?.createdAt ?? createdAny?.courseData?.createdAt;
@@ -4975,7 +5047,7 @@ function draw(): void {
     
     // Title
     ctx.fillStyle = '#ffffff';
-    ctx.font = '24px system-ui, sans-serif';
+    ctx.font = 'bold 24px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.fillText('Level Browser', panelX + panelW/2, panelY + 20);
@@ -5109,7 +5181,7 @@ function draw(): void {
         ctx.font = '16px system-ui, sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
-        ctx.fillText(level.name, panelX + 35, itemY + 8);
+        ctx.fillText(truncateText(ctx, level.name, rowW - 30), panelX + 35, itemY + 8);
         
         // Author and source
         ctx.font = '12px system-ui, sans-serif';
@@ -5117,7 +5189,7 @@ function draw(): void {
         const sourceLabel = level.source === 'bundled' ? 'built-in' : 
                            level.source === 'filesystem' ? 'user' : 
                            level.source === 'firebase' ? 'cloud' : 'local';
-        ctx.fillText(`by ${level.author} • ${sourceLabel}`, panelX + 35, itemY + 28);
+        ctx.fillText(truncateText(ctx, `by ${level.author} • ${sourceLabel}`, rowW - 30), panelX + 35, itemY + 28);
         
         // Add level item hotspot
         userLevelsHotspots.push({ kind: 'levelItem', index: i, x: panelX + 20, y: itemY, w: rowW, h: itemH - 2 });
@@ -5152,7 +5224,7 @@ function draw(): void {
     ctx.fillText('Selected Level', rightX + 12, rightY + 10);
     const sel = filteredUserLevelsList[selectedUserLevelIndex];
     if (sel) {
-      ctx.font = '20px system-ui, sans-serif'; ctx.fillText(sel.name || 'Untitled', rightX + 12, rightY + 36);
+      ctx.font = '20px system-ui, sans-serif'; ctx.fillText(truncateText(ctx, sel.name || 'Untitled', rightW - 24), rightX + 12, rightY + 36);
       // Thumbnail (slightly shorter to leave room for metadata)
       const thumbY = rightY + 64; const thumbH = 100; const thumbW = rightW - 24; const thumbX = rightX + 12;
       const dataUrl = getLevelThumbnail(sel);
@@ -5232,8 +5304,8 @@ function draw(): void {
     
     ctx.fillStyle = 'rgba(100, 150, 200, 0.8)';
     ctx.fillRect(backBtnX, backBtnY, backBtnW, backBtnH);
-    ctx.strokeStyle = 'rgba(100, 150, 200, 1)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#cfd2cf';
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(backBtnX, backBtnY, backBtnW, backBtnH);
     
     ctx.fillStyle = '#ffffff';
@@ -5316,10 +5388,10 @@ function draw(): void {
     // Title
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    ctx.font = '24px system-ui, sans-serif';
+    ctx.font = 'bold 24px system-ui, sans-serif';
     ctx.fillText('Options', panelX + panelW / 2, panelY + 20);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    ctx.font = '18px system-ui, sans-serif';
+    ctx.font = '14px system-ui, sans-serif';
     ctx.fillText('Controls', panelX + 40, panelY + 70);
     ctx.font = '14px system-ui, sans-serif';
     const lines = [
@@ -5335,7 +5407,7 @@ function draw(): void {
     for (const line of lines) { ctx.fillText('• ' + line, panelX + 40, oy); oy += 22; }
     // Audio section
     oy += 8;
-    ctx.font = '18px system-ui, sans-serif';
+    ctx.font = '14px system-ui, sans-serif';
     ctx.fillText('Audio', panelX + 40, oy); oy += 24;
     ctx.font = '14px system-ui, sans-serif';
     const volPct = Math.round(AudioSfx.volume * 100);
@@ -5426,9 +5498,9 @@ function draw(): void {
 
     // Header
     ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    ctx.font = '20px system-ui, sans-serif';
-    ctx.fillText('Changelog', px + pad, py + pad);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.fillText('Changelog', px + panelW / 2, py + pad);
     // content area
     const cr = getChangelogContentRect();
     ctx.font = '14px system-ui, sans-serif';
@@ -6028,10 +6100,11 @@ function draw(): void {
   const leftBaseX = rrHUD.x + rrHUD.w + 12;
   let ulabel = (getUserProfile().name || '').trim();
   if (!ulabel) ulabel = 'Player';
-  if (ulabel.length > 18) ulabel = ulabel.slice(0, 17) + '…';
+  ulabel = truncateText(ctx, ulabel, 140);
   ctx.fillText(ulabel, leftBaseX, 6);
   const holeX = leftBaseX + ctx.measureText(ulabel).width + 16;
-  ctx.fillText(leftText, holeX, 6);
+  const availHoleW = WIDTH / 2 - ctx.measureText(centerText).width / 2 - holeX - 8;
+  ctx.fillText(truncateText(ctx, leftText, Math.max(40, availHoleW)), holeX, 6);
   // center
   ctx.textAlign = 'center';
   ctx.fillText(centerText, WIDTH / 2, 6);

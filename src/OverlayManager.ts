@@ -2,6 +2,7 @@
 // Manages overlay UI state, show* functions, input handlers, and global overlay rendering.
 
 import { computePolysFromThresholds, buildDefaultThresholds, importLevelFromAnnotations, AnnotationData, AnnotationOptions, findAnnotationAtPoint } from './editor/importScreenshot';
+import { truncateText } from './canvasUtils.js';
 import type { Level } from './types.js';
 import type { UserProfile } from './UserIdentity.js';
 
@@ -1323,7 +1324,7 @@ export function renderGlobalOverlays(): void {
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(t.message, x + padX, y + boxH / 2 + 0.5);
+      ctx.fillText(truncateText(ctx, t.message, boxW - padX * 2), x + padX, y + boxH / 2 + 0.5);
       ty += boxH + toastGap;
     }
   }
@@ -1382,7 +1383,7 @@ export function renderGlobalOverlays(): void {
     if (hasTitle) {
       const isCoursePanelKind = (getUiOverlay().kind === 'courseEditor' || getUiOverlay().kind === 'courseCreator');
       const centerTitle = !isCoursePanelKind; // center titles for standard panels
-      ctx.font = '24px system-ui, sans-serif';
+      ctx.font = 'bold 24px system-ui, sans-serif';
       ctx.textAlign = centerTitle ? 'center' : 'left';
       if (centerTitle) ctx.fillText(getUiOverlay().title!, px + panelW / 2, cy);
       else ctx.fillText(getUiOverlay().title!, px + pad, cy);
@@ -1436,7 +1437,7 @@ export function renderGlobalOverlays(): void {
       ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 0.5, iw - 1, ih - 1);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
       const txt = getUiOverlay().inputText ?? '';
-      ctx.fillText(txt, ix + 8, iy + ih / 2 + 0.5);
+      ctx.fillText(truncateText(ctx, txt, iw - 16), ix + 8, iy + ih / 2 + 0.5);
       // Blinking caret at end of text
       {
         const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
@@ -1485,7 +1486,7 @@ export function renderGlobalOverlays(): void {
         ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 0.5, iw - 1, rowH - 2 - 1);
         ctx.fillStyle = item.disabled ? '#a0a0a0' : '#ffffff';
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-        ctx.fillText(item.label, ix + 8, iy + (rowH - 2) / 2 + 0.5);
+        ctx.fillText(truncateText(ctx, item.label, iw - 16), ix + 8, iy + (rowH - 2) / 2 + 0.5);
         getOverlayHotspots().push({ kind: 'listItem', index: i, x: ix, y: iy, w: iw, h: rowH - 2 });
       }
       // Cancel button
@@ -1518,7 +1519,7 @@ export function renderGlobalOverlays(): void {
         ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 0.5, iw - 1, rowH - 4 - 1);
         ctx.fillStyle = item.disabled ? '#a0a0a0' : '#ffffff';
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-        ctx.fillText(item.label, ix + 8, iy + (rowH - 4) / 2 + 0.5);
+        ctx.fillText(truncateText(ctx, item.label, iw - 16), ix + 8, iy + (rowH - 4) / 2 + 0.5);
         getOverlayHotspots().push({ kind: 'listItem', index: i, x: ix, y: iy, w: iw, h: rowH - 4 });
 
         // If this row is currently being dragged, show a subtle grabbed outline
@@ -1566,7 +1567,7 @@ export function renderGlobalOverlays(): void {
           ctx.strokeStyle = '#88d4ff'; ctx.lineWidth = 1;
           ctx.strokeRect(gx + 0.5, ghostY + 0.5, gw - 1, gh - 1);
           ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
-          ctx.fillText(String(dragItem.label || ''), gx + 8, ghostY + gh / 2 + 0.5);
+          ctx.fillText(truncateText(ctx, String(dragItem.label || ''), gw - 16), gx + 8, ghostY + gh / 2 + 0.5);
           ctx.globalAlpha = 1.0;
         }
       }
@@ -1611,11 +1612,11 @@ export function renderGlobalOverlays(): void {
         ctx.fillStyle = 'rgba(0,0,0,0.35)';
         ctx.fillRect(ix, iy, iw, ih);
         ctx.strokeStyle = (getUiOverlay().metaFocus === ['title','author','par','description','tags'][i]) ? '#ffffff' : '#cfd2cf';
-        ctx.lineWidth = 1.2; ctx.strokeRect(ix + 0.5, iy + 0.5, iw - 1, ih - 1);
+        ctx.lineWidth = 1; ctx.strokeRect(ix + 0.5, iy + 0.5, iw - 1, ih - 1);
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.font = '14px system-ui, sans-serif';
         const text = values[i];
         const ty = multi ? iy + 6 : iy + (ih/2 - 8);
-        ctx.fillText(text, ix + 8, ty + 0.5);
+        ctx.fillText(truncateText(ctx, text, iw - 16), ix + 8, ty + 0.5);
         getOverlayHotspots().push({ kind: 'input', index: i, x: ix, y: iy, w: iw, h: ih });
         if (multi) { cy += 32; }
         // Blinking caret for focused single-line fields
@@ -1745,7 +1746,7 @@ export function renderGlobalOverlays(): void {
       const drawBtn = (label: string, action: string, x: number) => {
         ctx.fillStyle = 'rgba(255,255,255,0.10)';
         ctx.fillRect(x, by, btnW, btnH);
-        ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.2; ctx.strokeRect(x + 0.5, by + 0.5, btnW - 1, btnH - 1);
+        ctx.strokeStyle = '#cfd2cf'; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, by + 0.5, btnW - 1, btnH - 1);
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
         ctx.fillText(label, x + btnW / 2, by + btnH / 2 + 0.5);
         getOverlayHotspots().push({ kind: 'btn', action, x, y: by, w: btnW, h: btnH });
@@ -1809,13 +1810,13 @@ export function renderGlobalOverlays(): void {
       const searchFocused = !!getUiOverlay().loadSearchFocus;
       const searchHover = !!getUiOverlay().hoverSearch;
       ctx.strokeStyle = searchFocused ? '#ffffff' : (searchHover ? '#cfd2cf' : '#888888');
-      ctx.lineWidth = 1.2; ctx.strokeRect(searchX + 0.5, searchY + 0.5, searchW - 1, searchH - 1);
+      ctx.lineWidth = 1; ctx.strokeRect(searchX + 0.5, searchY + 0.5, searchW - 1, searchH - 1);
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
       const q = (getUiOverlay().loadSearch || '').toString();
       const placeholder = 'Search title or author…';
       const textToShow = q.length ? q : placeholder;
       ctx.globalAlpha = q.length ? 1.0 : 0.6;
-      ctx.fillText(textToShow, searchX + 8, searchY + searchH/2 + 0.5);
+      ctx.fillText(truncateText(ctx, textToShow, searchW - 16), searchX + 8, searchY + searchH/2 + 0.5);
       ctx.globalAlpha = 1.0;
       getOverlayHotspots().push({ kind: 'input', id: 'loadSearch', x: searchX, y: searchY, w: searchW, h: searchH });
       // Blinking caret when search is focused
@@ -1880,7 +1881,7 @@ export function renderGlobalOverlays(): void {
         ctx.strokeRect(listX + 0.5, iy + 0.5, listW - 1, rowH - 2 - 1);
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
         const label = `${item.title} — ${item.author}`;
-        ctx.fillText(label, listX + 10, iy + (rowH - 2)/2 + 0.5);
+        ctx.fillText(truncateText(ctx, label, listW - 20), listX + 10, iy + (rowH - 2)/2 + 0.5);
         getOverlayHotspots().push({ kind: 'levelItem', index: i, x: listX, y: iy, w: listW, h: rowH - 2 });
       }
 
@@ -1895,10 +1896,10 @@ export function renderGlobalOverlays(): void {
       if (filtered[idx]) {
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         const sel = filtered[idx];
-        ctx.fillText(sel.title, detX + 10, detY + 10);
+        ctx.fillText(truncateText(ctx, sel.title, detailW - 20), detX + 10, detY + 10);
         ctx.fillStyle = '#aaaaaa';
         const meta2 = `by ${sel.author} • ${sel.source}${sel.lastModified ? ' • ' + new Date(sel.lastModified).toLocaleString() : ''}`;
-        ctx.fillText(meta2, detX + 10, detY + 34);
+        ctx.fillText(truncateText(ctx, meta2, detailW - 20), detX + 10, detY + 34);
 
         // Thumbnail preview box
         const prevX = detX + 10;
@@ -2016,7 +2017,7 @@ export function renderGlobalOverlays(): void {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         const editText = getUiOverlay().courseNewTitle || '';
-        ctx.fillText(editText, inputX + 8, contentY + inputH / 2);
+        ctx.fillText(truncateText(ctx, editText, inputW - 16), inputX + 8, contentY + inputH / 2);
         
         // Cursor
         const textWidth = ctx.measureText(editText).width;
@@ -2120,7 +2121,7 @@ export function renderGlobalOverlays(): void {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         const levelTitle = levelTitles[actualIndex] || levels[actualIndex] || 'level';
-        ctx.fillText(levelTitle, rowX + 12, rowY + (rowHeight - 2) / 2);
+        ctx.fillText(truncateText(ctx, levelTitle, rowW - 24), rowX + 12, rowY + (rowHeight - 2) / 2);
         
         // Add hotspot for level selection
         getOverlayHotspots().push({ kind: 'levelItem', index: actualIndex, x: rowX, y: rowY, w: rowW, h: rowHeight - 2 });
@@ -2325,7 +2326,7 @@ export function renderGlobalOverlays(): void {
           ctx.fillStyle = '#90EE90'; // Light green for new course option
         }
         
-        ctx.fillText(itemText, rowX + 12, rowY + (rowHeight - 2) / 2);
+        ctx.fillText(truncateText(ctx, itemText, rowW - 24), rowX + 12, rowY + (rowHeight - 2) / 2);
         
         // Add hotspot for item selection
         getOverlayHotspots().push({ kind: 'listItem', index: item.index, x: rowX, y: rowY, w: rowW, h: rowHeight - 2 });

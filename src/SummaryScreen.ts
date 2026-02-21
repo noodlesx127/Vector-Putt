@@ -1,6 +1,8 @@
 // SummaryScreen.ts — Summary screen state, rendering, and actions
 // Extracted from main.ts as part of monolith reduction (M5).
 
+import { truncateText } from './canvasUtils.js';
+
 export type SummaryMode = 'course' | 'level';
 export type SummaryHotspot = { action: 'restart' | 'mainMenu' | 'backToUserLevels' | 'backToCourseSelect'; x: number; y: number; w: number; h: number };
 
@@ -165,7 +167,7 @@ export function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.font = '24px system-ui, sans-serif';
+  ctx.font = 'bold 24px system-ui, sans-serif';
   ctx.fillText(title, panelX + panelW / 2, panelY + 18);
 
   const profile = _deps.getUserProfile();
@@ -176,22 +178,20 @@ export function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
   let metaY = panelY + 62;
   let metaBottom = metaY;
   const metaX = panelX + 28;
-  ctx.fillText(`Player: ${username}`, metaX, metaY);
+  ctx.fillText(truncateText(ctx, `Player: ${username}`, panelW - 56), metaX, metaY);
   metaY += 20;
   if (summaryMode === 'course') {
     const elapsed = courseTimes.reduce<number>((sum, t) => sum + (typeof t === 'number' ? t : 0), 0);
     const durationText = elapsed > 0 ? `${Math.floor(elapsed / 60000)}m ${(Math.floor(elapsed / 1000) % 60).toString().padStart(2, '0')}s` : '—';
     const courseTitle = courseInfo.title || 'Untitled Course';
-    const truncatedCourse = courseTitle.length > 45 ? courseTitle.slice(0, 44) + '…' : courseTitle;
-    ctx.fillText(`Course: ${truncatedCourse}`, metaX, metaY);
+    ctx.fillText(truncateText(ctx, `Course: ${courseTitle}`, panelW - 56), metaX, metaY);
     metaY += 20;
     ctx.fillText(`Total Time: ${durationText}`, metaX, metaY);
     metaY += 20;
     metaBottom = metaY;
   } else {
     const levelTitle = courseInfo.title || 'User Level';
-    const truncatedLevel = levelTitle.length > 45 ? levelTitle.slice(0, 44) + '…' : levelTitle;
-    ctx.fillText(`Level: ${truncatedLevel}`, metaX, metaY);
+    ctx.fillText(truncateText(ctx, `Level: ${levelTitle}`, panelW - 56), metaX, metaY);
     metaY += 20;
     const s = courseScores[currentLevelIndex] ?? strokes;
     ctx.fillText(`Strokes: ${s}`, metaX, metaY);

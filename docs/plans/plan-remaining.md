@@ -206,9 +206,19 @@ Ordered by risk level (lowest first) and dependency graph:
 
 ## Progress Tracking
 
-| # | Module | File | Status | Lines Removed | Date |
+| # | Module | File | Status | Lines | Date |
 |---|---|---|---|---|---|
-| M7 | Level Thumbnail | `src/LevelThumbnail.ts` | pending | -- | -- |
-| M4 | User Identity | `src/UserIdentity.ts` | pending | -- | -- |
-| M6 | Game Settings | `src/GameSettingsPanel.ts` | pending | -- | -- |
-| M3 | Level Adapter | `src/L
+| M7 | Level Thumbnail | `src/LevelThumbnail.ts` | **done** | 257 | 2026-02-21 |
+| M4 | User Identity | `src/UserIdentity.ts` | **done** | 182 | 2026-02-21 |
+| M6 | Game Settings | `src/GameSettingsPanel.ts` | **done** | 74 | 2026-02-21 |
+| M3 | Level Adapter | `src/LevelAdapter.ts` | **done** | 435 | 2026-02-21 |
+| M2 | Leaderboards Admin | `src/LeaderboardsAdmin.ts` | **done** | 385 | 2026-02-21 |
+| M5 | Summary Screen | `src/SummaryScreen.ts` | **done** | 413 | 2026-02-21 |
+| M1 | Overlay Manager | `src/OverlayManager.ts` | **done** | ~1700 | 2026-02-21 |
+| E3 | Editor Undo/Redo | `src/editor/editorUndoRedo.ts` | **done** | 153 | 2026-02-21 |
+| E1 | Editor Geometry | `src/editor/editorGeometry.ts` | **done** | 379 | 2026-02-21 |
+| E5 | Editor Overlay Image | `src/editor/editorOverlay.ts` | **done** | 349 | 2026-02-21 |
+| E2 | Editor Clipboard | `src/editor/editorClipboard.ts` | **done** | 651 | 2026-02-21 |
+| E4 | Editor Save/Load | `src/editor/editorSaveLoad.ts` | **done** | 557 | 2026-02-21 |
+
+**All 12 planned extractions are complete.** Both monoliths (`main.ts` at ~6,800 lines and `levelEditor.ts` at ~5,700 lines) have had all planned logic extracted into focused modules. All 196 tests pass and the production build is clean.

@@ -20,6 +20,7 @@
 
 import type { EditorTool, EditorEnv } from './levelEditor';
 import type { CandidatePath } from './levelHeuristics';
+import { truncateText } from '../canvasUtils.js';
 
 // ---- Local type mirrors (same definitions as levelEditor.ts) ----------------
 
@@ -172,17 +173,6 @@ export function renderToolInfoBar(
   let leftText = '';
   let rightText = '';
 
-  const fitText = (text: string, maxW: number) => {
-    if (maxW <= 0) return '';
-    if (ctx.measureText(text).width <= maxW) return text;
-    let t = text;
-    const ell = '…';
-    while (t.length > 0 && ctx.measureText(t + ell).width > maxW) {
-      t = t.slice(0, -1);
-    }
-    return t + ell;
-  };
-
   const gridOn = (() => { try { return context.objectSnapToGrid && context.showGrid && env.getShowGrid(); } catch { return false; } })();
   const guidesOn = context.showAlignmentGuides;
 
@@ -319,8 +309,9 @@ export function renderToolInfoBar(
   // Layout left and right with elision to avoid overlap
   const gap = 12;
   const maxLeft = Math.max(0, WIDTH - 2 * pad - gap - Math.ceil(ctx.measureText(rightText).width));
-  const leftFitted = fitText(leftText, maxLeft);
-  const rightFitted = fitText(rightText, Math.max(0, WIDTH - 2 * pad - gap - Math.ceil(ctx.measureText(leftFitted).width)));
+  const leftFitted = maxLeft <= 0 ? '' : truncateText(ctx, leftText, maxLeft);
+  const rightMaxW = Math.max(0, WIDTH - 2 * pad - gap - Math.ceil(ctx.measureText(leftFitted).width));
+  const rightFitted = rightMaxW <= 0 ? '' : truncateText(ctx, rightText, rightMaxW);
 
   ctx.textAlign = 'left';
   ctx.fillText(leftFitted, x + pad, y + barH / 2);

@@ -1,7 +1,7 @@
 # Database Fix Plan — MiniGolf (vector-putt)
 
 **Date:** 2026-02-21  
-**Status:** Implemented — all 11 issues resolved, all acceptance criteria met  
+**Status:** Implemented — all 12 issues resolved, all acceptance criteria met  
 **Scope:** Level loading pipeline, course chooser / map screen, Firebase data path correctness  
 **Reference docs:** `docs/BUG_SWEEP.md`, `docs/found_bugs.md`, `docs/CODE_AUDIT.md`, `docs/specs/firebase.md`
 
@@ -39,7 +39,7 @@ Two enabled admins found: **`admin`** and **`Noodles`**.
 
 ### New Finding: Leaderboard Entry Schema Mismatch
 
-The spec (`docs/specs/firebase.md`) states leaderboard entries should have `score`, `userId`, `attempts`. Live entries were observed to have:
+The spec (`docs/specs/firebase.md`) did not document the leaderboard schema at all — `/leaderboards` was missing from the Database Structure Overview and no `LeaderboardEntry` interface existed. Live entries use:
 
 ```json
 {
@@ -47,11 +47,12 @@ The spec (`docs/specs/firebase.md`) states leaderboard entries should have `scor
   "username": "...",
   "attempts": 3,
   "bestStrokes": 4,
-  "bestTimeMs": 12500
+  "bestTimeMs": 12500,
+  "lastUpdated": 1756890012345
 }
 ```
 
-**No `score` field exists.** Any code reading `entry.score` returns `undefined`. See **DB-12** below.
+The code (`src/firebase/database.ts`) already correctly defines `FirebaseLeaderboardEntry` with these fields. **No `score` field is used anywhere in the codebase.** The mismatch was spec-only. See **DB-12** below — resolved as a documentation fix.
 
 ### Cannot Confirm / Deny
 
@@ -404,7 +405,7 @@ A fix for this plan is considered complete when:
 
 ## Implementation Status
 
-**Date completed:** 2026-02-21  
+**Date completed:** 2026-02-21 (DB-12 added 2026-02-21)  
 **All 196 tests pass. Build succeeds.**
 
 | Issue | Status | File | Notes |
@@ -420,3 +421,4 @@ A fix for this plan is considered complete when:
 | DB-09 Stale orphan snapshot | **Implemented** | `src/firebase/DatabaseCleanup.ts:214–236` | Re-fetches `getUser(authorId)` immediately before deletion to close TOCTOU window |
 | DB-10 Course-load integrity check | **Implemented** | `src/main.ts:1984–1990` | Per-level null check with `console.warn` on missing level; null slots filtered from `levelSlots` |
 | DB-11 Index skew on load failure | **Implemented** | `src/main.ts:1996–2008` | `levelSlots` is the single source of truth; `levelPaths` and `levelBoardIds` derived from same array, permanent coupling |
+| DB-12 Leaderboard entry schema mismatch | **Implemented** | `docs/specs/firebase.md` | Spec was missing entire `/leaderboards` section; code already used `bestStrokes`/`bestTimeMs` correctly. Added full schema section to firebase.md. No code changes required. |

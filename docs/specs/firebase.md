@@ -1,4 +1,4 @@
-### 9. Global Game Settings (`/gameSettings`)
+### 10. Global Game Settings (`/gameSettings`)
 
 Purpose: Global physics tunables, adjustable by admins via the in-game Admin Menu → Game Settings panel. These values affect all players.
 
@@ -32,7 +32,8 @@ This document defines the standard structure and schema for the Vector Putt Fire
   "courses": { ... },      // Course collections
   "levels": { ... },       // Public/system levels
   "userLevels": { ... },   // User-created levels
-  "scores": { ... },       // Player scores
+  "leaderboards": { ... }, // Per-level and per-course score boards
+  "scores": { ... },       // Player scores (legacy)
   "settings": { ... },     // User settings (per-user)
   "gameSettings": { ... }, // Global game settings (admin-controlled)
   "users": { ... }         // User accounts
@@ -191,9 +192,79 @@ interface Decoration {
 }
 ```
 
-### 6. Scores (`/scores/{userId}/{scoreId}`)
+### 6. Leaderboards (`/leaderboards/{kind}/{boardId}`)
 
-**Purpose**: Player performance tracking.
+**Purpose**: Per-level and per-course ranked score boards. `kind` is either `levels` or `courses`.
+
+```typescript
+interface LeaderboardBoard {
+  id: string;          // Board ID — matches the level or course Push ID
+  kind: 'levels' | 'courses';
+  entries: Record<string, LeaderboardEntry>; // Keyed by userId
+  createdAt: number;   // Unix timestamp
+  lastUpdated: number; // Unix timestamp — updated on every write
+}
+
+interface LeaderboardEntry {
+  userId: string;       // Player ID (also the record key)
+  username: string;     // Display name at time of submission
+  bestStrokes: number;  // Lowest stroke count recorded (not `score`)
+  bestTimeMs?: number;  // Fastest time in milliseconds for that stroke count
+  attempts: number;     // Total number of submissions (increments on every play)
+  lastUpdated: number;  // Unix timestamp of last update
+}
+```
+
+> **Important:** The score field is `bestStrokes` (not `score`). Any code reading
+> `entry.score` will get `undefined`. Always use `entry.bestStrokes` and
+> `entry.bestTimeMs` for comparisons and display.
+
+**Sorting**: Entries are ranked by `bestStrokes` ascending, then `bestTimeMs`
+ascending (lower is better), then `lastUpdated` ascending (earlier entry wins ties).
+
+**Example**:
+```json
+{
+  "leaderboards": {
+    "levels": {
+      "-OZ77GXgavX-oiOK1fD_": {
+        "id": "-OZ77GXgavX-oiOK1fD_",
+        "kind": "levels",
+        "createdAt": 1756784583964,
+        "lastUpdated": 1756890012345,
+        "entries": {
+          "user123": {
+            "userId": "user123",
+            "username": "Noodles",
+            "bestStrokes": 3,
+            "bestTimeMs": 8420,
+            "attempts": 7,
+            "lastUpdated": 1756890012345
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+**Leaderboard Settings** (`/leaderboards/settings`):
+```typescript
+interface LeaderboardSettings {
+  resetsEnabled: boolean;         // Whether board resets are allowed
+  retentionDays: number;          // Days before old entries are pruned (0 = forever)
+  visibility: 'public' | 'friends' | 'private';
+  allowTies: boolean;             // Whether tied scores share a rank
+  maxEntriesPerBoard: number;     // Maximum entries stored per board
+  lastModified: number;           // Unix timestamp
+}
+```
+
+---
+
+### 7. Scores (`/scores/{userId}/{scoreId}`) — Legacy
+
+**Purpose**: Legacy player performance tracking. Superseded by `/leaderboards`.
 
 ```typescript
 interface Score {
@@ -205,12 +276,12 @@ interface Score {
 }
 ```
 
-**Level ID Formats**:
+**Level ID Formats** (legacy):
 - Public levels: `dev:{levelId}`
 - Course levels: `course:{courseId}:{levelIndex}`
 - Legacy levels: `/levels/level1.json`
 
-### 7. User Settings (`/settings/{userId}`)
+### 8. User Settings (`/settings/{userId}`)
 
 **Purpose**: Per-user game preferences.
 
@@ -222,7 +293,7 @@ interface UserSettings {
 }
 ```
 
-### 8. Users (`/users/{userId}`)
+### 9. Users (`/users/{userId}`)
 
 **Purpose**: User account management.
 

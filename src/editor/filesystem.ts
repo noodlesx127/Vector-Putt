@@ -416,6 +416,18 @@ export function validateLevelData(data: any): { valid: boolean; errors: string[]
     }
   }
 
+  // Tee and Cup must not be collocated (within 5px of each other)
+  if (
+    data.tee && data.cup &&
+    typeof data.tee.x === 'number' && typeof data.tee.y === 'number' &&
+    typeof data.cup.x === 'number' && typeof data.cup.y === 'number'
+  ) {
+    const dist = Math.hypot(data.cup.x - data.tee.x, data.cup.y - data.tee.y);
+    if (dist < 5) {
+      errors.push('Tee and Cup cannot be at the same position');
+    }
+  }
+
   // Par must be a positive integer 1-20
   if (data.par !== undefined) {
     if (typeof data.par !== 'number' || !Number.isInteger(data.par) || data.par < 1 || data.par > 20) {
@@ -597,7 +609,10 @@ export function applyLevelDataFixups(data: any): any {
 
   // Helpers
   const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
-  const clampPoint = (x: number, y: number) => ({ x: clamp(x, 0, W), y: clamp(y, 0, H) });
+  const clampPoint = (x: number, y: number, r = 0) => ({
+    x: clamp(x, r, W - r),
+    y: clamp(y, r, H - r),
+  });
   const clampRect = (o: any) => {
     if (typeof o.w !== 'number' || o.w < 0) o.w = Math.abs(o.w || 0);
     if (typeof o.h !== 'number' || o.h < 0) o.h = Math.abs(o.h || 0);
@@ -609,7 +624,7 @@ export function applyLevelDataFixups(data: any): any {
   const clampPost = (o: any) => {
     if (typeof o.r !== 'number' || o.r <= 0) o.r = 8;
     if (!Number.isFinite(o.x)) o.x = 0; if (!Number.isFinite(o.y)) o.y = 0;
-    const p = clampPoint(o.x, o.y);
+    const p = clampPoint(o.x, o.y, o.r);
     o.x = p.x; o.y = p.y; return o;
   };
   const clampPoly = (poly: any) => {
@@ -622,9 +637,9 @@ export function applyLevelDataFixups(data: any): any {
     return poly;
   };
 
-  // Clamp tee/cup inside canvas
-  if (fixed.tee) { const p = clampPoint(fixed.tee.x, fixed.tee.y); fixed.tee.x = p.x; fixed.tee.y = p.y; }
-  if (fixed.cup) { const p = clampPoint(fixed.cup.x, fixed.cup.y); fixed.cup.x = p.x; fixed.cup.y = p.y; }
+  // Clamp tee/cup inside canvas (inset by their radius)
+  if (fixed.tee) { const p = clampPoint(fixed.tee.x, fixed.tee.y, fixed.tee.r || 8); fixed.tee.x = p.x; fixed.tee.y = p.y; }
+  if (fixed.cup) { const p = clampPoint(fixed.cup.x, fixed.cup.y, fixed.cup.r || 12); fixed.cup.x = p.x; fixed.cup.y = p.y; }
 
   // Clamp rect-like arrays
   ['walls', 'oneWayWalls', 'bridges', 'water', 'sand', 'hills', 'decorations'].forEach((key) => {

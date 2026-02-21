@@ -4739,6 +4739,10 @@ class LevelEditorImpl implements LevelEditor {
       set isVertexDragging(v) { self.isVertexDragging = v; },
       get openEditorMenu() { return self.openEditorMenu; },
       set openEditorMenu(v) { self.openEditorMenu = v; },
+      get pendingTeeConfirm() { return self.pendingTeeConfirm; },
+      set pendingTeeConfirm(v) { self.pendingTeeConfirm = v; },
+      get pendingCupConfirm() { return self.pendingCupConfirm; },
+      set pendingCupConfirm(v) { self.pendingCupConfirm = v; },
       get postRadiusPicker() { return self.postRadiusPicker; },
       set postRadiusPicker(v) { self.postRadiusPicker = v; },
       get hillDirectionPicker() { return self.hillDirectionPicker; },
@@ -5024,7 +5028,8 @@ class LevelEditorImpl implements LevelEditor {
       for (let i = 0, j = (pts.length / 2 - 1); i < pts.length / 2; j = i++) {
         const xi = pts[i * 2], yi = pts[i * 2 + 1];
         const xj = pts[j * 2], yj = pts[j * 2 + 1];
-        const intersect = ((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-6) + xi);
+        const denom5027 = (yj - yi);
+        const intersect = ((yi > py) !== (yj > py)) && (Math.abs(denom5027) >= 1e-10) && (px < (xj - xi) * (py - yi) / denom5027 + xi);
         if (intersect) inside = !inside;
       }
       return inside;
@@ -5182,11 +5187,10 @@ class LevelEditorImpl implements LevelEditor {
     this.pendingCupConfirm = !cupDetected;
     // Switch tool to Tee for clarity (click is intercepted regardless)
     this.selectedTool = 'tee';
-    env.showToast('Imported from screenshot');
-    try {
-      env.showToast('Click to set Tee');
-      if (this.pendingCupConfirm) env.showToast('Then click to set Cup');
-    } catch {}
+    const pendingMsg = this.pendingCupConfirm
+      ? 'Imported! Click to set Tee, then Cup'
+      : 'Imported! Click to set Tee position';
+    try { env.showToast(pendingMsg); } catch {}
   }
 
   async importFromScreenshotAnnotate(): Promise<void> {
@@ -5666,7 +5670,8 @@ class LevelEditorImpl implements LevelEditor {
     const projectDist = (ax: number, ay: number, bx: number, by: number, px: number, py: number) => {
       const abx = bx - ax, aby = by - ay;
       const apx = px - ax, apy = py - ay;
-      const ab2 = abx * abx + aby * aby || 1e-6;
+      const ab2raw = abx * abx + aby * aby;
+      const ab2 = Math.abs(ab2raw) < 1e-10 ? 1e-10 : ab2raw;
       let t = (apx * abx + apy * aby) / ab2; t = Math.max(0, Math.min(1, t));
       const qx = ax + abx * t;
       const qy = ay + aby * t;

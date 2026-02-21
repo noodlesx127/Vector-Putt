@@ -401,13 +401,25 @@ export async function openCourseCreator(ctx: SaveLoadContext, env: EditorEnv): P
   }
 
   const labelForLevelId = async (id: string): Promise<string> => {
-    const all = await firebaseLevelStore.getAllLevels(env.getUserId());
-    const found = all.find(le => le.name === id);
-    return found ? found.title : id;
+    try {
+      const all = await firebaseLevelStore.getAllLevels(env.getUserId());
+      const found = all.find(le => le.name === id);
+      return found ? found.title : id;
+    } catch {
+      return id;
+    }
   };
 
   const pickLevelFromAll = async (excludeIds: Set<string>): Promise<{ id: string; title: string } | null> => {
-    const all = await firebaseLevelStore.getAllLevels(env.getUserId());
+    let all: FirebaseLevelEntry[];
+    try {
+      all = await firebaseLevelStore.getAllLevels(env.getUserId());
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error('pickLevelFromAll: getAllLevels failed', msg);
+      env.showToast('Failed to load levels');
+      return null;
+    }
     const candidates = all.filter(le => !excludeIds.has(le.name));
     if (candidates.length === 0) {
       env.showToast('No more levels to add');
@@ -430,11 +442,14 @@ export async function openCourseCreator(ctx: SaveLoadContext, env: EditorEnv): P
     return;
   }
 
-  const coursesWithTitles = await Promise.all(
+  const coursesWithTitles = await Promise.allSettled(
     courses.map(async (c) => {
       const levelTitles = await Promise.all(c.levelIds.map((id: string) => labelForLevelId(id)));
       return { id: c.id, title: c.title, levelIds: [...(c.levelIds || [])], levelTitles };
     })
+  ).then(results => results
+    .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled')
+    .map(r => r.value)
   );
 
   const chosen = await env.showUiCourseCreator?.(coursesWithTitles);

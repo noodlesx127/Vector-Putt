@@ -353,7 +353,8 @@ export function handleContextMenuAction(
       break;
     case 'convertToPolygon': {
       const hit = ctx.contextMenuHit;
-      const target = (hit.kind === 'object' && hit.object && (hit.object.type === 'wall' || hit.object.type === 'water' || hit.object.type === 'sand'))
+      const target = (hit.kind === 'object' && hit.object &&
+        (hit.object.type === 'wall' || hit.object.type === 'oneWayWall' || hit.object.type === 'water' || hit.object.type === 'sand'))
         ? hit.object
         : null;
       ctx.onConvertRectanglesToPolygons(env, target);

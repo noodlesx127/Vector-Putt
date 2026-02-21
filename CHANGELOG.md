@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Level Editor • One-way Walls: added a dedicated `oneWayWall` tool with runtime-parity rendering, drag placement, selection/transform support, clipboard + undo/redo integration, and directional arrow glyphs in the editor preview. Context menu action "Adjust Gate Direction…" and keyboard shortcuts (`R` / `Shift+R`) cycle orientation while syncing editor state and level serialization. (`src/editor/levelEditor.ts`)
+
+### Changed
+
+- Refactor • E4 Editor Save/Load extraction: extracted ~470 lines of save/load logic (`newLevel`, `save`, `saveAs`, `openLoadPicker`, `openDeletePicker`, `testLevel`, `openCourseCreator`) from `levelEditor.ts` into `src/editor/editorSaveLoad.ts`. `LevelEditorImpl` now delegates via a `SaveLoadContext` interface and thin wrapper methods. `levelEditor.ts` reduced from 6,885 → 6,416 lines. All 196 tests pass.
 - Level Editor • Overlay Screenshot (Phase 2): Interactive transform handles and additional view actions.
   - Handles: resize from all corners and edges with axis constraints; rotate from top‑mid handle with Shift=15° snap; move by dragging inside when selected.
   - View menu items: Fit to Canvas, Preserve Aspect toggle, Flip Horizontal/Vertical, Through‑click (Above), Calibrate Scale…

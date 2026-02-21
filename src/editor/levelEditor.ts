@@ -12,7 +12,6 @@ import {
   importLevelFromFile, 
   saveLevelAsDownload,
   applyLevelDataFixups,
-  validateLevelData
 } from './filesystem';
 import {
   type EditorSnapshot,
@@ -24,10 +23,54 @@ import {
   performUndoStep as _performUndoStep,
   performRedoStep as _performRedoStep,
 } from './editorUndoRedo';
+import {
+  distanceToPolyline as _distanceToPolyline,
+  constrainTo45 as _constrainTo45,
+  snapCoordEdgeAligned as _snapCoordEdgeAligned,
+  snapPostPosition as _snapPostPosition,
+  findNearestPolySnap as _findNearestPolySnap,
+  computePolygonSnap as _computePolygonSnap,
+  computeAlignmentSnap as _computeAlignmentSnap,
+  computeMoveSnapForSelection as _computeMoveSnapForSelection,
+} from './editorGeometry';
+import {
+  copySelectedObjects as _copySelectedObjects,
+  cutSelectedObjects as _cutSelectedObjects,
+  pasteObjects as _pasteObjects,
+  duplicateSelectedObjects as _duplicateSelectedObjects,
+  convertRectanglesToPolygons as _convertRectanglesToPolygons,
+  chamferBevelSelected as _chamferBevelSelected,
+  alignSelectedObjects as _alignSelectedObjects,
+  distributeSelectedObjects as _distributeSelectedObjects,
+  translateObject as _translateObject,
+  type ClipboardState,
+} from './editorClipboard';
+import {
+  type OverlayTransform,
+  type OverlayHandlePositions,
+  makeDefaultOverlayTransform,
+  resetOverlayTransform as _resetOverlayTransform,
+  fitOverlayToFairway as _fitOverlayToFairway,
+  fitOverlayToCanvas as _fitOverlayToCanvas,
+  isPointInOverlay as _isPointInOverlay,
+  worldToOverlayLocal as _worldToOverlayLocal,
+  getOverlayHandlePositions as _getOverlayHandlePositions,
+  renderOverlay as _renderOverlay,
+  renderOverlayHandles as _renderOverlayHandles,
+  loadImageFromFile as _loadImageFromFile,
+  loadOverlayImageFromFile,
+} from './editorOverlay';
+import {
+  type SaveLoadContext,
+  newLevel as _newLevel,
+  save as _save,
+  saveAs as _saveAs,
+  openLoadPicker as _openLoadPicker,
+  openDeletePicker as _openDeletePicker,
+  testLevel as _testLevel,
+  openCourseCreator as _openCourseCreator,
+} from './editorSaveLoad';
 import { importLevelFromScreenshot } from './importScreenshot';
-import firebaseLevelStore from '../firebase/FirebaseLevelStore';
-import type { LevelEntry as FirebaseLevelEntry } from '../firebase/FirebaseLevelStore';
-import firebaseCourseStore from '../firebase/FirebaseCourseStore';
 import { estimatePar, suggestCupPositions as heuristicSuggestCups, lintCupPath, computePathDebug, suggestParK, type CandidatePath } from './levelHeuristics';
 import type { PathDebug } from './levelHeuristics';
 
@@ -530,9 +573,7 @@ class LevelEditorImpl implements LevelEditor {
   private overlayLocked: boolean = false;
   private overlaySnapToGrid: boolean = true;
   private overlayThroughClick: boolean = false;
-  private overlayTransform = { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, flipH: false, flipV: false, preserveAspect: true } as {
-    x: number; y: number; scaleX: number; scaleY: number; rotation: number; flipH: boolean; flipV: boolean; preserveAspect: boolean;
-  };
+  private overlayTransform: OverlayTransform = makeDefaultOverlayTransform();
   // Overlay interaction state
   private overlayIsDragging: boolean = false;
   private overlayDragStartMouse: { x: number; y: number } | null = null;
@@ -551,25 +592,7 @@ class LevelEditorImpl implements LevelEditor {
   
   // Helper: constrain a segment to 0/45/90-degree increments relative to last vertex
   private constrainTo45(prevX: number, prevY: number, px: number, py: number, gridOn: boolean, gridSize: number): { x: number; y: number } {
-    // Start with optional grid snap
-    const snap = (n: number) => (gridOn ? Math.round(n / gridSize) * gridSize : n);
-    let x = snap(px);
-    let y = snap(py);
-    const dx = x - prevX;
-    const dy = y - prevY;
-    if (dx === 0 || Math.abs(dx) < 1e-6) return { x: prevX, y };
-    if (dy === 0 || Math.abs(dy) < 1e-6) return { x, y: prevY };
-    const adx = Math.abs(dx);
-    const ady = Math.abs(dy);
-    // Decide axis vs diagonal with a simple threshold; otherwise snap to perfect diagonal
-    const axisBias = 1.5; // if one component is 1.5x larger, prefer axis
-    if (adx > ady * axisBias) return { x, y: prevY };
-    if (ady > adx * axisBias) return { x: prevX, y };
-    // Diagonal: make |dx| == |dy| preserving signs and using the larger magnitude
-    const len = Math.max(adx, ady);
-    const sx = dx < 0 ? -1 : 1;
-    const sy = dy < 0 ? -1 : 1;
-    return { x: prevX + sx * len, y: prevY + sy * len };
+    return _constrainTo45(prevX, prevY, px, py, gridOn, gridSize);
   }
 
   // Help overlay: hierarchical pages with back navigation
@@ -760,7 +783,7 @@ class LevelEditorImpl implements LevelEditor {
     ctx.restore();
   }
 
-  // ----- Overlay helpers -----
+  // ----- Overlay helpers — delegates to editorOverlay.ts -----
   private async openOverlayImage(): Promise<void> {
     if (!this.env) return;
     const env = this.env;
@@ -776,21 +799,11 @@ class LevelEditorImpl implements LevelEditor {
       input.click();
     });
     if (!file) return;
-
     try {
-      const img = await this.loadImageFromFile(file);
-      // Downscale to max dimension to keep perf reasonable
-      const maxDim = 2048;
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const c2d = canvas.getContext('2d');
-      if (!c2d) throw new Error('2D context not available');
-      c2d.imageSmoothingQuality = 'high';
-      c2d.drawImage(img, 0, 0, canvas.width, canvas.height);
-      this.overlayCanvas = canvas;
-      this.overlayNatural = { width: canvas.width, height: canvas.height };
+      const result = await loadOverlayImageFromFile(file);
+      if (!result) return;
+      this.overlayCanvas = result.canvas;
+      this.overlayNatural = result.natural;
       this.overlayVisible = true;
       this.overlayOpacity = 0.5;
       this.overlayAbove = false;
@@ -808,453 +821,91 @@ class LevelEditorImpl implements LevelEditor {
 
   // Compute minimum distance from a point to a polyline
   private distanceToPolyline(pts: Array<{ x: number; y: number }>, x: number, y: number): number {
-    if (!pts || pts.length === 0) return Infinity;
-    if (pts.length === 1) return Math.hypot(x - pts[0].x, y - pts[0].y);
-    let best = Infinity;
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1]; const b = pts[i];
-      const vx = b.x - a.x, vy = b.y - a.y;
-      const wx = x - a.x, wy = y - a.y;
-      const L2 = vx * vx + vy * vy || 1e-6;
-      const t = Math.max(0, Math.min(1, (wx * vx + wy * vy) / L2));
-      const px = a.x + t * vx, py = a.y + t * vy;
-      const d = Math.hypot(x - px, y - py);
-      if (d < best) best = d;
-    }
-    return best;
+    return _distanceToPolyline(pts, x, y);
   }
 
-  private resetOverlayTransform(env: EditorEnv): void {
-    this.overlayTransform = { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, flipH: false, flipV: false, preserveAspect: true };
+  private resetOverlayTransform(_env?: EditorEnv): void {
+    this.overlayTransform = _resetOverlayTransform();
   }
 
   private fitOverlayToFairway(env: EditorEnv): void {
-    if (!this.overlayCanvas) return;
-    const { x: fx, y: fy, w: fw, h: fh } = env.fairwayRect();
-    const iw = this.overlayNatural.width || this.overlayCanvas.width;
-    const ih = this.overlayNatural.height || this.overlayCanvas.height;
-    if (iw <= 0 || ih <= 0 || fw <= 0 || fh <= 0) return;
-    const s = Math.min(fw / iw, fh / ih);
-    const dw = iw * s;
-    const dh = ih * s;
-    this.overlayTransform.scaleX = s;
-    this.overlayTransform.scaleY = s;
-    this.overlayTransform.x = fx + Math.floor((fw - dw) / 2);
-    this.overlayTransform.y = fy + Math.floor((fh - dh) / 2);
+    _fitOverlayToFairway(this.overlayTransform, this.overlayCanvas, this.overlayNatural, env.fairwayRect());
   }
 
   private renderOverlay(env: EditorEnv): void {
-    if (!this.overlayCanvas) return;
-    const { ctx } = env;
-    const img = this.overlayCanvas;
-    const t = this.overlayTransform;
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, this.overlayOpacity));
-    // Apply transform
-    const cx = t.x;
-    const cy = t.y;
-    ctx.translate(cx, cy);
-    ctx.rotate(t.rotation ?? 0);
-    const sx = (t.flipH ? -1 : 1) * (t.scaleX || 1);
-    const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
-    ctx.scale(sx, sy);
-    ctx.drawImage(img, 0, 0);
-    ctx.restore();
+    _renderOverlay(env.ctx, this.overlayCanvas, this.overlayOpacity, this.overlayTransform);
   }
 
-  // Compute whether a world point lies within the transformed overlay image bounds
   private isPointInOverlay(px: number, py: number): boolean {
-    if (!this.overlayCanvas) return false;
-    const t = this.overlayTransform;
-    const iw = this.overlayNatural.width || this.overlayCanvas.width;
-    const ih = this.overlayNatural.height || this.overlayCanvas.height;
-    const sx = (t.flipH ? -1 : 1) * (t.scaleX || 1);
-    const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
-    const dx = px - t.x;
-    const dy = py - t.y;
-    const c = Math.cos(t.rotation ?? 0);
-    const s = Math.sin(t.rotation ?? 0);
-    // Inverse rotate
-    const xr = dx * c + dy * s;
-    const yr = -dx * s + dy * c;
-    // Inverse scale
-    const lx = xr / sx;
-    const ly = yr / sy;
-    return (lx >= 0 && ly >= 0 && lx <= iw && ly <= ih);
+    return _isPointInOverlay(px, py, this.overlayCanvas, this.overlayNatural, this.overlayTransform);
   }
 
-  // Convert a world point to overlay local coordinates (before rotation/scale)
   private worldToOverlayLocal(px: number, py: number): { x: number; y: number } {
-    if (!this.overlayCanvas) return { x: 0, y: 0 };
-    const t = this.overlayTransform;
-    const sx = (t.flipH ? -1 : 1) * (t.scaleX || 1);
-    const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
-    const dx = px - t.x;
-    const dy = py - t.y;
-    const c = Math.cos(t.rotation ?? 0);
-    const s = Math.sin(t.rotation ?? 0);
-    const xr = dx * c + dy * s;
-    const yr = -dx * s + dy * c;
-    return { x: xr / sx, y: yr / sy };
+    return _worldToOverlayLocal(px, py, this.overlayCanvas, this.overlayTransform);
   }
 
-  // Compute handle world positions for overlay (corners, edges, rotation handle)
-  private getOverlayHandlePositions(): {
-    corners: [{x:number;y:number},{x:number;y:number},{x:number;y:number},{x:number;y:number}];
-    edges: { top:{x:number;y:number}; right:{x:number;y:number}; bottom:{x:number;y:number}; left:{x:number;y:number} };
-    rotation: { x:number; y:number };
-  } | null {
-    if (!this.overlayCanvas) return null;
-    const t = this.overlayTransform;
-    const iw = this.overlayNatural.width || this.overlayCanvas.width;
-    const ih = this.overlayNatural.height || this.overlayCanvas.height;
-    const c = Math.cos(t.rotation ?? 0);
-    const s = Math.sin(t.rotation ?? 0);
-    const sx = (t.flipH ? -1 : 1) * (t.scaleX || 1);
-    const sy = (t.flipV ? -1 : 1) * (t.scaleY || 1);
-    const worldPt = (lx: number, ly: number) => {
-      const lx2 = lx * sx;
-      const ly2 = ly * sy;
-      return { x: t.x + (lx2 * c - ly2 * s), y: t.y + (lx2 * s + ly2 * c) };
-    };
-    const p0 = worldPt(0, 0);
-    const p1 = worldPt(iw, 0);
-    const p2 = worldPt(iw, ih);
-    const p3 = worldPt(0, ih);
-    // Edge midpoints
-    const top = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
-    const right = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
-    const bottom = { x: (p2.x + p3.x) / 2, y: (p2.y + p3.y) / 2 };
-    const left = { x: (p3.x + p0.x) / 2, y: (p3.y + p0.y) / 2 };
-    // Rotation handle 20px outwards from top edge
-    const nx = p0.y - p1.y, ny = p1.x - p0.x; const nlen = Math.hypot(nx, ny) || 1; const ux = nx / nlen, uy = ny / nlen;
-    const rotation = { x: top.x + ux * 20, y: top.y + uy * 20 };
-    return { corners: [p0, p1, p2, p3], edges: { top, right, bottom, left }, rotation };
+  private getOverlayHandlePositions(): OverlayHandlePositions {
+    return _getOverlayHandlePositions(this.overlayCanvas, this.overlayNatural, this.overlayTransform);
   }
 
   private renderOverlayHandles(env: EditorEnv): void {
-    if (!this.overlayCanvas) return;
-    const { ctx } = env;
-    const handles = this.getOverlayHandlePositions();
-    if (!handles) return;
-    const [p0, p1, p2, p3] = handles.corners;
-    const pr = handles.rotation;
-
-    ctx.save();
-    ctx.setLineDash([6, 4]);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#00aaff';
-    ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.lineTo(p3.x, p3.y);
-    ctx.closePath();
-    ctx.stroke();
-    ctx.setLineDash([]);
-    // Corner handles
-    const drawHandle = (pt: {x:number;y:number}) => {
-      const hs = 6;
-      ctx.fillStyle = '#00aaff';
-      ctx.fillRect(pt.x - hs/2, pt.y - hs/2, hs, hs);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(pt.x - hs/2, pt.y - hs/2, hs, hs);
-    };
-    drawHandle(p0); drawHandle(p1); drawHandle(p2); drawHandle(p3);
-    // Edge handles (midpoints)
-    const drawEdge = (pt: {x:number;y:number}) => {
-      const hs = 6;
-      ctx.fillStyle = '#55ccff';
-      ctx.fillRect(pt.x - hs/2, pt.y - hs/2, hs, hs);
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.strokeRect(pt.x - hs/2, pt.y - hs/2, hs, hs);
-    };
-    drawEdge(handles.edges.top);
-    drawEdge(handles.edges.right);
-    drawEdge(handles.edges.bottom);
-    drawEdge(handles.edges.left);
-    // Rotation handle (circle)
-    ctx.fillStyle = '#ff6600';
-    ctx.beginPath(); ctx.arc(pr.x, pr.y, 6, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(pr.x, pr.y, 6, 0, Math.PI * 2); ctx.stroke();
-    ctx.restore();
+    _renderOverlayHandles(env.ctx, this.overlayCanvas, this.overlayNatural, this.overlayTransform);
   }
 
   private fitOverlayToCanvas(env: EditorEnv): void {
-    if (!this.overlayCanvas) return;
-    const WIDTH = env.width, HEIGHT = env.height;
-    const iw = this.overlayNatural.width || this.overlayCanvas.width;
-    const ih = this.overlayNatural.height || this.overlayCanvas.height;
-    if (iw <= 0 || ih <= 0 || WIDTH <= 0 || HEIGHT <= 0) return;
-    const s = Math.min(WIDTH / iw, HEIGHT / ih);
-    const dw = iw * s;
-    const dh = ih * s;
-    this.overlayTransform.scaleX = s;
-    this.overlayTransform.scaleY = s;
-    this.overlayTransform.x = Math.floor((WIDTH - dw) / 2);
-    this.overlayTransform.y = Math.floor((HEIGHT - dh) / 2);
+    _fitOverlayToCanvas(this.overlayTransform, this.overlayCanvas, this.overlayNatural, env.width, env.height);
   }
 
   private loadImageFromFile(file: File): Promise<HTMLImageElement> {
-    return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-      img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
-      img.src = url;
-    });
+    return _loadImageFromFile(file);
   }
 
   // Compute snapping for drag-move based on the selection bounds rather than the mouse point.
   // Returns adjusted dx/dy and any guide lines used for snapping. Considers left/center/right and top/middle/bottom of the moved selection.
   private computeMoveSnapForSelection(rawDx: number, rawDy: number, env: EditorEnv): { dx: number; dy: number; guides: Array<{ kind: 'x' | 'y'; pos: number }> } {
-    const guides: Array<{ kind: 'x' | 'y'; pos: number }> = [];
-    if (!this.showAlignmentGuides || this.selectedObjects.length === 0) return { dx: rawDx, dy: rawDy, guides };
-    const threshold = 6;
-    const gs = env.getGlobalState();
-    const { x: fairX, y: fairY, w: fairW, h: fairH } = env.fairwayRect();
-    const candX: number[] = [fairX, fairX + Math.floor(fairW / 2), fairX + fairW];
-    const candY: number[] = [fairY, fairY + Math.floor(fairH / 2), fairY + fairH];
-    // Include persistent ruler guides
-    for (const g of this.persistentGuides) { if (g.kind === 'x') candX.push(g.pos); else candY.push(g.pos); }
-    // Candidate bounds from non-selected objects
-    const arrays: Array<{ arr: any[]; type: SelectableObject['type'] }> = [
-      { arr: gs.walls || [], type: 'wall' as any },
-      { arr: gs.polyWalls || [], type: 'wallsPoly' as any },
-      { arr: gs.waters || [], type: 'water' as any },
-      { arr: gs.watersPoly || [], type: 'waterPoly' as any },
-      { arr: gs.sands || [], type: 'sand' as any },
-      { arr: gs.sandsPoly || [], type: 'sandPoly' as any },
-      { arr: gs.bridges || [], type: 'bridge' as any },
-      { arr: gs.hills || [], type: 'hill' as any },
-      { arr: gs.posts || [], type: 'post' as any },
-      { arr: gs.decorations || [], type: 'decoration' as any },
-    ];
-    for (const { arr, type } of arrays) {
-      const a = arr as any[];
-      for (let i = 0; i < a.length; i++) {
-        const obj: SelectableObject = { type: type, object: a[i], index: i } as any;
-        // Skip currently selected
-        if (this.selectedObjects.some(o => o.type === obj.type && (o as any).index === (obj as any).index)) continue;
-        const b = this.getObjectBounds(obj);
-        if (b.w > 0 && b.h > 0) {
-          candX.push(b.x, b.x + Math.floor(b.w / 2), b.x + b.w);
-          candY.push(b.y, b.y + Math.floor(b.h / 2), b.y + b.h);
-        }
-      }
-    }
-
-    // Proposed moved selection bounds
-    const sel = this.getSelectionBounds();
-    const moved = { x: sel.x + rawDx, y: sel.y + rawDy, w: sel.w, h: sel.h };
-    const testXs = [moved.x, moved.x + Math.floor(moved.w / 2), moved.x + moved.w];
-    const testYs = [moved.y, moved.y + Math.floor(moved.h / 2), moved.y + moved.h];
-
-    // Find best X adjustment
-    let bestXAdjust = 0; let bestXDist = Number.POSITIVE_INFINITY; let bestXGuide: number | null = null;
-    for (const tx of testXs) {
-      for (const cx of candX) {
-        const d = Math.abs(tx - cx);
-        if (d < bestXDist) { bestXDist = d; bestXAdjust = cx - tx; bestXGuide = cx; }
-      }
-    }
-    // Find best Y adjustment
-    let bestYAdjust = 0; let bestYDist = Number.POSITIVE_INFINITY; let bestYGuide: number | null = null;
-    for (const ty of testYs) {
-      for (const cy of candY) {
-        const d = Math.abs(ty - cy);
-        if (d < bestYDist) { bestYDist = d; bestYAdjust = cy - ty; bestYGuide = cy; }
-      }
-    }
-    let dx = rawDx, dy = rawDy;
-    if (bestXGuide !== null && bestXDist <= threshold) { dx = rawDx + bestXAdjust; guides.push({ kind: 'x', pos: bestXGuide }); }
-    if (bestYGuide !== null && bestYDist <= threshold) { dy = rawDy + bestYAdjust; guides.push({ kind: 'y', pos: bestYGuide }); }
-    // Grid quantization for displacement and guides
-    try {
-      const gridOn = this.objectSnapToGrid && this.showGrid && env.getShowGrid();
-      if (gridOn) {
-        const g = env.getGridSize();
-        dx = Math.round(dx / g) * g;
-        dy = Math.round(dy / g) * g;
-        for (let i = 0; i < guides.length; i++) { guides[i] = { kind: guides[i].kind, pos: Math.round(guides[i].pos / g) * g }; }
-      }
-    } catch {}
-    return { dx, dy, guides };
+    return _computeMoveSnapForSelection(
+      rawDx, rawDy, env,
+      this.showAlignmentGuides,
+      this.selectedObjects,
+      this.persistentGuides,
+      this.objectSnapToGrid,
+      this.showGrid,
+      (obj) => this.getObjectBounds(obj),
+      () => this.getSelectionBounds()
+    );
   }
 
   // Compute alignment snapping for current mouse position against nearby object edges/centers and fairway edges
   private computeAlignmentSnap(px: number, py: number, env: EditorEnv): { x: number; y: number; guides: Array<{ kind: 'x' | 'y'; pos: number }> } {
-    const guides: Array<{ kind: 'x' | 'y'; pos: number }> = [];
-    if (!this.showAlignmentGuides) return { x: px, y: py, guides };
-    const threshold = 6;
-    const gs = env.getGlobalState();
-    const { x: fairX, y: fairY, w: fairW, h: fairH } = env.fairwayRect();
-    const candX: number[] = [fairX, fairX + Math.floor(fairW / 2), fairX + fairW];
-    const candY: number[] = [fairY, fairY + Math.floor(fairH / 2), fairY + fairH];
-    // Include persistent ruler guides
-    for (const g of this.persistentGuides) {
-      if (g.kind === 'x') candX.push(g.pos); else candY.push(g.pos);
-    }
-    const pushB = (b: { x: number; y: number; w: number; h: number }) => {
-      candX.push(b.x, b.x + Math.floor(b.w / 2), b.x + b.w);
-      candY.push(b.y, b.y + Math.floor(b.h / 2), b.y + b.h);
-    };
-    const arrays: Array<{ arr: any[]; type: SelectableObject['type'] }> = [
-      { arr: gs.walls || [], type: 'wall' as any },
-      { arr: gs.polyWalls || [], type: 'wallsPoly' as any },
-      { arr: gs.waters || [], type: 'water' as any },
-      { arr: gs.watersPoly || [], type: 'waterPoly' as any },
-      { arr: gs.sands || [], type: 'sand' as any },
-      { arr: gs.sandsPoly || [], type: 'sandPoly' as any },
-      { arr: gs.bridges || [], type: 'bridge' as any },
-      { arr: gs.hills || [], type: 'hill' as any },
-      { arr: gs.posts || [], type: 'post' as any },
-      { arr: gs.decorations || [], type: 'decoration' as any },
-    ];
-    for (const { arr, type } of arrays) {
-      const a = arr as any[];
-      for (let i = 0; i < a.length; i++) {
-        const obj: SelectableObject = { type: type, object: a[i], index: i } as any;
-        // Skip objects currently selected to avoid self-snapping
-        if (this.selectedObjects.some(o => o.type === obj.type && (o as any).index === (obj as any).index)) continue;
-        const b = this.getObjectBounds(obj);
-        if (b.w > 0 && b.h > 0) pushB(b);
-      }
-    }
-    let sx = px, sy = py;
-    // Snap X
-    let bestDx = Number.POSITIVE_INFINITY; let bestX: number | null = null;
-    for (const cx of candX) {
-      const d = Math.abs(px - cx);
-      if (d < bestDx) { bestDx = d; bestX = cx; }
-    }
-    if (bestX !== null && bestDx <= threshold) { sx = bestX; guides.push({ kind: 'x', pos: bestX }); }
-    // Snap Y
-    let bestDy = Number.POSITIVE_INFINITY; let bestY: number | null = null;
-    for (const cy of candY) {
-      const d = Math.abs(py - cy);
-      if (d < bestDy) { bestDy = d; bestY = cy; }
-    }
-    if (bestY !== null && bestDy <= threshold) { sy = bestY; guides.push({ kind: 'y', pos: bestY }); }
-    // Respect grid: when grid is on, round snapped result to grid to keep objects aligned with grid
-    try {
-      const gridOn = this.objectSnapToGrid && this.showGrid && env.getShowGrid();
-      if (gridOn) {
-        const g = env.getGridSize();
-        sx = Math.round(sx / g) * g;
-        sy = Math.round(sy / g) * g;
-        // Also quantize guide positions so the rendered guide lines align with the grid
-        for (let i = 0; i < guides.length; i++) {
-          const gi = guides[i];
-          const qp = Math.round(gi.pos / g) * g;
-          guides[i] = { kind: gi.kind, pos: qp };
-        }
-      }
-    } catch {}
-    return { x: sx, y: sy, guides };
+    return _computeAlignmentSnap(
+      px, py, env,
+      this.showAlignmentGuides,
+      this.persistentGuides,
+      this.selectedObjects,
+      this.objectSnapToGrid,
+      this.showGrid,
+      (obj) => this.getObjectBounds(obj)
+    );
   }
 
   // Helper: find nearest snap to existing polygon vertices or edges
   private findNearestPolySnap(px: number, py: number, env: EditorEnv, exclude?: { x: number; y: number } | null): { x: number; y: number; kind: 'vertex' | 'edge'; x1?: number; y1?: number; x2?: number; y2?: number } | null {
-    const gs = env.getGlobalState();
-    const threshold = 10; // px
-    let best: any = null;
-    let bestDist = Infinity;
-
-    const testPoly = (points: number[]) => {
-      for (let i = 0; i + 1 < points.length; i += 2) {
-        const vx = points[i], vy = points[i + 1];
-        if (exclude && Math.abs(vx - exclude.x) < 1e-6 && Math.abs(vy - exclude.y) < 1e-6) continue;
-        const dvx = vx - px, dvy = vy - py;
-        const dv = Math.hypot(dvx, dvy);
-        if (dv < bestDist && dv <= threshold) { bestDist = dv; best = { x: vx, y: vy, kind: 'vertex' as const }; }
-      }
-      // edges
-      for (let i = 0; i + 3 < points.length; i += 2) {
-        const x1 = points[i], y1 = points[i + 1];
-        const x2 = points[i + 2], y2 = points[i + 3];
-        const dx = x2 - x1, dy = y2 - y1;
-        const len2 = dx * dx + dy * dy;
-        if (len2 < 1e-6) continue;
-        let t = ((px - x1) * dx + (py - y1) * dy) / len2;
-        t = Math.max(0, Math.min(1, t));
-        const sx = x1 + t * dx, sy = y1 + t * dy;
-        const dist = Math.hypot(px - sx, py - sy);
-        if (dist < bestDist && dist <= threshold) { bestDist = dist; best = { x: sx, y: sy, kind: 'edge' as const, x1, y1, x2, y2 }; }
-      }
-    };
-
-    const polys: any[] = [];
-    try { if (Array.isArray((gs as any).polyWalls)) polys.push(...(gs as any).polyWalls); } catch {}
-    try { if (Array.isArray((gs as any).watersPoly)) polys.push(...(gs as any).watersPoly); } catch {}
-    try { if (Array.isArray((gs as any).sandsPoly)) polys.push(...(gs as any).sandsPoly); } catch {}
-    for (const poly of polys) {
-      if (Array.isArray(poly?.points)) testPoly(poly.points);
-    }
-    return best;
+    return _findNearestPolySnap(px, py, env, exclude);
   }
 
   // Helper: compute constrained and snapped point for polygon tools
   private computePolygonSnap(prev: { x: number; y: number } | null, desired: { x: number; y: number }, tool: EditorTool, modifiers: { ctrl: boolean; shift: boolean }, env: EditorEnv): { x: number; y: number; guide?: { kind: 'vertex'|'edge'; x: number; y: number; x1?: number; y1?: number; x2?: number; y2?: number } } {
-    const gridOn = (() => { try { return this.objectSnapToGrid && this.showGrid && env.getShowGrid(); } catch { return false; } })();
-    const gridSize = (() => { try { return env.getGridSize(); } catch { return this.gridSize; } })();
-    const snapGrid = (n: number) => (gridOn ? Math.round(n / gridSize) * gridSize : n);
-    let nx = snapGrid(desired.x);
-    let ny = snapGrid(desired.y);
-    if (prev) {
-      const use45 = (
-        (tool === 'wallsPoly' || tool === 'waterPoly' || tool === 'sandPoly') && modifiers.shift
-      );
-      if (use45) {
-        const c = this.constrainTo45(prev.x, prev.y, nx, ny, gridOn, gridSize);
-        nx = c.x; ny = c.y;
-      }
-    }
-    // Snap to existing poly vertices/edges
-    const snap = this.findNearestPolySnap(nx, ny, env, prev);
-    if (snap) {
-      nx = snap.x; ny = snap.y;
-      return { x: nx, y: ny, guide: snap };
-    }
-    return { x: nx, y: ny };
+    return _computePolygonSnap(prev, desired, tool, modifiers, env, this.objectSnapToGrid, this.showGrid, this.gridSize);
   }
 
   // Helper: snap a coordinate to nearest grid line offset by radius (for posts)
   private snapCoordEdgeAligned(n: number, grid: number, radius: number): number {
-    // Generate candidates at +/- radius from surrounding grid lines and pick the nearest
-    const kFloor = Math.floor(n / grid);
-    const kCeil = Math.ceil(n / grid);
-    const candidates = [
-      kFloor * grid - radius,
-      kFloor * grid + radius,
-      kCeil * grid - radius,
-      kCeil * grid + radius
-    ];
-    let best = candidates[0];
-    let bestD = Math.abs(n - best);
-    for (let i = 1; i < candidates.length; i++) {
-      const d = Math.abs(n - candidates[i]);
-      if (d < bestD) { bestD = d; best = candidates[i]; }
-    }
-    return best;
+    return _snapCoordEdgeAligned(n, grid, radius);
   }
   
   // Helper: snap post center so its edges align to grid lines if grid is enabled
   private snapPostPosition(x: number, y: number, r: number, env: EditorEnv): { x: number; y: number } {
-    try {
-      if (this.showGrid && env.getShowGrid()) {
-        const g = env.getGridSize();
-        const sx = this.snapCoordEdgeAligned(x, g, r);
-        const sy = this.snapCoordEdgeAligned(y, g, r);
-        const { x: fx, y: fy, w: fw, h: fh } = env.fairwayRect();
-        // Clamp to fairway bounds for center
-        return {
-          x: Math.max(fx, Math.min(fx + fw, sx)),
-          y: Math.max(fy, Math.min(fy + fh, sy))
-        };
-      }
-    } catch {}
-    return { x, y };
+    return _snapPostPosition(x, y, r, env, this.showGrid);
   }
 
   // Undo/Redo system methods
@@ -1286,6 +937,20 @@ class LevelEditorImpl implements LevelEditor {
     return env.getUserId();
   }
 
+  /** Build a SaveLoadContext for delegation to editorSaveLoad functions. */
+  private _saveLoadContext(): SaveLoadContext {
+    return {
+      getLevelData: () => this.editorLevelData,
+      getSavedId: () => this.editorCurrentSavedId,
+      setSavedId: (id) => { this.editorCurrentSavedId = id; },
+      applyLevelToEnv: (level, env) => this.applyLevelToEnv(level, env),
+      syncEditorDataFromGlobals: (env) => this.syncEditorDataFromGlobals(env),
+      resolveDisplayName: (env) => this.resolveDisplayName(env),
+      clearHistory: () => { this.undoStack = []; this.redoStack = []; },
+      resetSession: () => this.resetEditorSession(),
+    };
+  }
+
   private pushUndoSnapshot(description: string, clearRedo = true): void {
     if (this.isApplyingUndoRedo) return;
     const snapshot = this.createSnapshot(description);
@@ -1306,153 +971,10 @@ class LevelEditorImpl implements LevelEditor {
     }
   }
 
-  // Admin-only Course Creator overlay - redesigned single-screen UI
+  // Admin-only Course Creator overlay — delegates to editorSaveLoad.ts
   async openCourseCreator(): Promise<void> {
     if (!this.env) return;
-    const env = this.env;
-    const isAdmin = (typeof env.getUserRole === 'function') ? (env.getUserRole() === 'admin') : false;
-    if (!isAdmin) {
-      env.showToast('Admin only');
-      return;
-    }
-
-    const labelForLevelId = async (id: string): Promise<string> => {
-      const all = await firebaseLevelStore.getAllLevels(env.getUserId());
-      const found = all.find(le => le.name === id);
-      return found ? found.title : id;
-    };
-
-    const pickLevelFromAll = async (excludeIds: Set<string>): Promise<{ id: string; title: string } | null> => {
-      const all = await firebaseLevelStore.getAllLevels(env.getUserId());
-      const candidates = all.filter(le => !excludeIds.has(le.name));
-      if (candidates.length === 0) {
-        env.showToast('No more levels to add');
-        return null;
-      }
-      const items = candidates.map(le => ({ label: `${le.title} — ${le.author}`, value: le }));
-      const chosen = await env.showList('Add Level to Course', items, 0);
-      if (!chosen) return null;
-      const le: any = (chosen as any).value ?? chosen;
-      return { id: le.name, title: le.title };
-    };
-
-    // E2-04: Guard initial Firebase fetch with try/catch
-    let courses: any[];
-    try {
-      courses = await firebaseCourseStore.getCourses();
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
-      console.error('openCourseCreator: getCourses failed', msg);
-      env.showToast('Failed to load courses');
-      return;
-    }
-    const coursesWithTitles = await Promise.all(
-      courses.map(async (c) => {
-        const levelTitles = await Promise.all(c.levelIds.map((id: string) => labelForLevelId(id)));
-        return { id: c.id, title: c.title, levelIds: [...(c.levelIds || [])], levelTitles };
-      })
-    );
-    
-    const chosen = await env.showUiCourseCreator?.(coursesWithTitles);
-    if (!chosen) return;
-    
-    let courseData: { id: string; title: string; levelIds: string[]; levelTitles: string[] };
-    
-    if (chosen.action === 'newCourse') {
-      const title = await env.showPrompt('New course title:', 'New Course', 'Create Course');
-      if (title === null) return;
-      let id: string;
-      try {
-        id = await firebaseCourseStore.createCourse(title, [], true);
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : String(e);
-        console.error('openCourseCreator: createCourse failed', msg);
-        env.showToast('Failed to create course');
-        return;
-      }
-      env.showToast(`Created course "${title}"`);
-      courseData = { id, title, levelIds: [], levelTitles: [] };
-    } else if (chosen.action === 'editCourse' && chosen.courseData) {
-      courseData = chosen.courseData;
-    } else if (chosen.action === 'deleteCourse' && chosen.courseData) {
-      const ok = await env.showConfirm(`Permanently delete course "${chosen.courseData.title}"?`, 'Delete Course');
-      if (ok) {
-        try {
-          await firebaseCourseStore.deleteCourse(chosen.courseData.id);
-          env.showToast('Course deleted');
-        } catch (e: unknown) {
-          const msg = e instanceof Error ? e.message : String(e);
-          console.error('openCourseCreator: deleteCourse failed', msg);
-          env.showToast('Failed to delete course');
-        }
-      }
-      return;
-    } else {
-      return;
-    }
-
-    // Show the new Course Editor UI
-    while (true) {
-      const result = await (env as any).showCourseEditor(courseData);
-      if (!result) break; // User cancelled
-
-      const { action } = result;
-      
-      if (action === 'save') {
-        // Use the potentially updated courseData returned from the overlay
-        const updated = (result as any).courseData || courseData;
-        try {
-          await firebaseCourseStore.updateCourse(updated.id, {
-            title: updated.title,
-            levelIds: Array.isArray(updated.levelIds) ? [...updated.levelIds] : []
-          } as any);
-          env.showToast('Course saved');
-        } catch (e: unknown) {
-          const msg = e instanceof Error ? e.message : String(e);
-          console.error('CourseEditor: Save failed', msg);
-          env.showToast('Failed to save course');
-        }
-        break;
-      }
-      
-      if (action === 'addLevel') {
-        const exclude = new Set(courseData.levelIds);
-        const pick = await pickLevelFromAll(exclude);
-        if (pick) {
-          courseData.levelIds.push(pick.id);
-          courseData.levelTitles.push(pick.title);
-          env.showToast(`Added level: ${pick.title}`);
-        }
-        continue;
-      }
-      
-      if (action === 'removeLevel') {
-        const levelIndex = result.levelIndex;
-        if (levelIndex >= 0 && levelIndex < courseData.levelIds.length) {
-          const removedTitle = courseData.levelTitles[levelIndex] || courseData.levelIds[levelIndex];
-          courseData.levelIds.splice(levelIndex, 1);
-          courseData.levelTitles.splice(levelIndex, 1);
-          env.showToast(`Removed level: ${removedTitle}`);
-        }
-        continue;
-      }
-      
-      if (action === 'deleteCourse') {
-        const ok = await env.showConfirm(`Permanently delete course "${courseData.title}"?`, 'Delete Course');
-        if (ok) {
-          try {
-            await firebaseCourseStore.deleteCourse(courseData.id);
-            env.showToast('Course deleted');
-          } catch (e: unknown) {
-            const msg = e instanceof Error ? e.message : String(e);
-            console.error('openCourseCreator: deleteCourse failed', msg);
-            env.showToast('Failed to delete course');
-          }
-          break;
-        }
-        continue;
-      }
-    }
+    await _openCourseCreator(this._saveLoadContext(), this.env);
   }
 
   private clearDragState(): void {
@@ -1527,440 +1049,105 @@ class LevelEditorImpl implements LevelEditor {
     this.env.showToast(`Redo: ${result.description}`);
   }
 
-  // Clipboard operations
+  // Clipboard operations — delegates to editorClipboard.ts
+
+  private get _clipState(): ClipboardState {
+    return { clipboard: this.clipboard, clipboardOffset: this.clipboardOffset };
+  }
+
+  private _clipCallbacks(): import('./editorClipboard').ClipboardCallbacks {
+    return {
+      getSelectionBounds: () => this.getSelectionBounds(),
+      getObjectBounds: (o) => this.getObjectBounds(o),
+      pushUndoSnapshot: (d, c) => this.pushUndoSnapshot(d, c),
+      deleteSelectedObjects: () => this.deleteSelectedObjects(),
+      syncEditorDataFromGlobals: (e) => this.syncEditorDataFromGlobals(e),
+      snapPostPosition: (x, y, r, e) => this.snapPostPosition(x, y, r, e),
+    };
+  }
+
   private copySelectedObjects(): void {
     if (this.selectedObjects.length === 0 || !this.env) return;
-    
-    // Deep copy selected objects
-    this.clipboard = this.selectedObjects.map(obj => ({
-      ...obj,
-      object: JSON.parse(JSON.stringify(obj.object))
-    }));
-    
-    // Calculate clipboard offset (center of selection bounds)
-    const bounds = this.getSelectionBounds();
-    this.clipboardOffset = {
-      x: bounds.x + bounds.w / 2,
-      y: bounds.y + bounds.h / 2
-    };
-    
-    this.env.showToast(`Copied ${this.clipboard.length} object(s)`);
+    _copySelectedObjects(this.selectedObjects, this._clipState, () => this.getSelectionBounds(), this.env);
+    // sync back mutated clipboard state
+    this.clipboard = this._clipState.clipboard;
+    this.clipboardOffset = this._clipState.clipboardOffset;
   }
 
   private cutSelectedObjects(): void {
     if (this.selectedObjects.length === 0 || !this.env) return;
-    
-    this.pushUndoSnapshot(`Cut ${this.selectedObjects.length} object(s)`);
-    this.copySelectedObjects();
-    this.deleteSelectedObjects();
+    const state = this._clipState;
+    _cutSelectedObjects(this.selectedObjects, state, this._clipCallbacks(), this.env);
+    this.clipboard = state.clipboard;
+    this.clipboardOffset = state.clipboardOffset;
   }
 
   private pasteObjects(mouseX: number, mouseY: number): void {
     if (this.clipboard.length === 0 || !this.env) return;
-    
-    // L5-01: Preserve redo chain — paste only appends a new undo entry without wiping redo
-    this.pushUndoSnapshot(`Paste ${this.clipboard.length} object(s)`, false);
-    
-    const gs = this.env.getGlobalState();
-    const { x: fairX, y: fairY, w: fairW, h: fairH } = this.env.fairwayRect();
-    const clampX = (x: number) => Math.max(fairX, Math.min(fairX + fairW, x));
-    const clampY = (y: number) => Math.max(fairY, Math.min(fairY + fairH, y));
-    const snap = (n: number) => {
-      try { if (this.showGrid && this.env!.getShowGrid()) { const g = this.env!.getGridSize(); return Math.round(n / g) * g; } } catch {}
-      return n;
-    };
-    
-    // Calculate paste offset from clipboard center to mouse position
-    const pasteOffsetX = snap(clampX(mouseX)) - this.clipboardOffset.x;
-    const pasteOffsetY = snap(clampY(mouseY)) - this.clipboardOffset.y;
-    
-    const newSelection: SelectableObject[] = [];
-    
-    for (const clipObj of this.clipboard) {
-      const newObj = JSON.parse(JSON.stringify(clipObj.object));
-      
-      // Apply paste offset
-      if ('x' in newObj && 'y' in newObj) {
-        newObj.x = clampX(newObj.x + pasteOffsetX);
-        newObj.y = clampY(newObj.y + pasteOffsetY);
-        // Per-type final snap to ensure alignment despite center-based offset
-        if (clipObj.type === 'post') {
-          const r = (newObj.r ?? 12) as number;
-          const snapped = this.snapPostPosition(newObj.x, newObj.y, r, this.env!);
-          newObj.x = snapped.x; newObj.y = snapped.y;
-        } else if (
-          clipObj.type === 'wall' || clipObj.type === 'oneWayWall' ||
-          clipObj.type === 'water' || clipObj.type === 'sand' ||
-          clipObj.type === 'bridge' || clipObj.type === 'hill' || clipObj.type === 'decoration'
-        ) {
-          newObj.x = snap(clampX(newObj.x));
-          newObj.y = snap(clampY(newObj.y));
-        }
-      }
-      
-      // Handle polygon points
-      if (clipObj.type === 'wallsPoly' || clipObj.type === 'waterPoly' || clipObj.type === 'sandPoly') {
-        const points: number[] = newObj.points || [];
-        for (let i = 0; i < points.length; i += 2) {
-          points[i] = snap(clampX(points[i] + pasteOffsetX));
-          points[i + 1] = snap(clampY(points[i + 1] + pasteOffsetY));
-        }
-      }
-      
-      // Add to appropriate global arrays and create selection object
-      if (clipObj.type === 'wall') {
-        gs.walls.push(newObj);
-        newSelection.push({ type: 'wall', object: newObj, index: gs.walls.length - 1 });
-      } else if (clipObj.type === 'post') {
-        gs.posts.push(newObj);
-        newSelection.push({ type: 'post', object: newObj, index: gs.posts.length - 1 });
-      } else if (clipObj.type === 'oneWayWall') {
-        if (!Array.isArray(gs.oneWayWalls)) gs.oneWayWalls = [];
-        gs.oneWayWalls.push(newObj);
-        newSelection.push({ type: 'oneWayWall', object: newObj, index: gs.oneWayWalls.length - 1 } as any);
-      } else if (clipObj.type === 'water') {
-        gs.waters.push(newObj);
-        newSelection.push({ type: 'water', object: newObj, index: gs.waters.length - 1 });
-      } else if (clipObj.type === 'sand') {
-        gs.sands.push(newObj);
-        newSelection.push({ type: 'sand', object: newObj, index: gs.sands.length - 1 });
-      } else if (clipObj.type === 'bridge') {
-        gs.bridges.push(newObj);
-        newSelection.push({ type: 'bridge', object: newObj, index: gs.bridges.length - 1 });
-      } else if (clipObj.type === 'hill') {
-        gs.hills.push(newObj);
-        newSelection.push({ type: 'hill', object: newObj, index: gs.hills.length - 1 });
-      } else if (clipObj.type === 'decoration') {
-        gs.decorations.push(newObj);
-        newSelection.push({ type: 'decoration', object: newObj, index: gs.decorations.length - 1 });
-      } else if (clipObj.type === 'wallsPoly') {
-        gs.polyWalls.push(newObj);
-        newSelection.push({ type: 'wallsPoly', object: newObj, index: gs.polyWalls.length - 1 });
-      } else if (clipObj.type === 'waterPoly') {
-        gs.watersPoly.push(newObj);
-        newSelection.push({ type: 'waterPoly', object: newObj, index: gs.watersPoly.length - 1 });
-      } else if (clipObj.type === 'sandPoly') {
-        gs.sandsPoly.push(newObj);
-        newSelection.push({ type: 'sandPoly', object: newObj, index: gs.sandsPoly.length - 1 });
-      }
-      // Note: Tee and Cup are unique objects, so we don't paste them
-    }
-    
-    this.env.setGlobalState(gs);
-    this.syncEditorDataFromGlobals(this.env);
-    this.selectedObjects = newSelection;
-    
-    this.env.showToast(`Pasted ${newSelection.length} object(s)`);
+    const state = this._clipState;
+    const newSel = _pasteObjects(
+      mouseX, mouseY, state, this.showGrid, this.editorLevelData,
+      this.overlayTransform, this._clipCallbacks(), this.env,
+    );
+    this.selectedObjects = newSel;
   }
 
   private duplicateSelectedObjects(): void {
-    if (!this.env) return;
-    if (this.selectedObjects.length === 0) return;
-    // Copy current selection and paste at last mouse position (uses snapping/clamping inside paste)
-    this.copySelectedObjects();
-    this.pasteObjects(this.lastMousePosition.x, this.lastMousePosition.y);
+    if (!this.env || this.selectedObjects.length === 0) return;
+    const state = this._clipState;
+    const newSel = _duplicateSelectedObjects(
+      this.selectedObjects, this.lastMousePosition, state, this.showGrid,
+      this.editorLevelData, this.overlayTransform, this._clipCallbacks(), this.env,
+    );
+    this.clipboard = state.clipboard;
+    this.clipboardOffset = state.clipboardOffset;
+    this.selectedObjects = newSel;
   }
 
   private convertRectanglesToPolygons(env: EditorEnv, target?: SelectableObject | null): void {
     if (!this.env) return;
-    const selectionHasRect = this.selectedObjects.some(o => o && (o.type === 'wall' || o.type === 'water' || o.type === 'sand'));
-    const source = selectionHasRect ? this.selectedObjects : (target ? [target] : this.selectedObjects);
-    const seen = new Set<string>();
-    const eligible: Array<SelectableObject & { index: number }> = source.filter((obj): obj is SelectableObject & { index: number } => {
-      if (!obj) return false;
-      if (obj.type !== 'wall' && obj.type !== 'water' && obj.type !== 'sand') return false;
-      if (typeof (obj as any).index !== 'number') return false;
-      const key = `${obj.type}:${(obj as any).index}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-
-    if (eligible.length === 0) {
-      try {
-        if (target && target.type !== 'wall' && target.type !== 'water' && target.type !== 'sand') {
-          env.showToast('Only wall, water, or sand rectangles can be converted');
-        } else {
-          env.showToast('Select a wall, water, or sand rectangle to convert');
-        }
-      } catch {}
-      return;
-    }
-
-    const conversions = eligible.map(sel => {
-      const rect: any = sel.object;
-      const points = rectLikeToPolygonPoints(rect ?? {});
-      const targetType: 'wallsPoly' | 'waterPoly' | 'sandPoly' = sel.type === 'wall' ? 'wallsPoly' : sel.type === 'water' ? 'waterPoly' : 'sandPoly';
-      const removalType: 'wall' | 'water' | 'sand' = sel.type as any;
-      return { sel, points, targetType, removalType };
-    }).filter(c => c.points.length >= 8);
-
-    if (conversions.length === 0) {
-      try { env.showToast('Nothing to convert'); } catch {}
-      return;
-    }
-
-    this.pushUndoSnapshot(`Convert ${conversions.length} rectangle${conversions.length === 1 ? '' : 's'} to polygon${conversions.length === 1 ? '' : 's'}`);
-
-    const gs = env.getGlobalState();
-    if (!Array.isArray(gs.walls)) gs.walls = [];
-    if (!Array.isArray(gs.waters)) gs.waters = [];
-    if (!Array.isArray(gs.sands)) gs.sands = [];
-    if (!Array.isArray(gs.polyWalls)) gs.polyWalls = [];
-    if (!Array.isArray(gs.watersPoly)) gs.watersPoly = [];
-    if (!Array.isArray(gs.sandsPoly)) gs.sandsPoly = [];
-
-    const created: SelectableObject[] = [];
-    const editorData = this.editorLevelData;
-    if (editorData) {
-      if (!Array.isArray(editorData.wallsPoly)) editorData.wallsPoly = [];
-      if (!Array.isArray(editorData.waterPoly)) editorData.waterPoly = [];
-      if (!Array.isArray(editorData.sandPoly)) editorData.sandPoly = [];
-      if (!Array.isArray(editorData.walls)) editorData.walls = [];
-      if (!Array.isArray(editorData.water)) editorData.water = [];
-      if (!Array.isArray(editorData.sand)) editorData.sand = [];
-    }
-    const removals: Record<'wall' | 'water' | 'sand', number[]> = { wall: [], water: [], sand: [] };
-
-    for (const conv of conversions) {
-      if (conv.targetType === 'wallsPoly') {
-        const poly = { points: [...conv.points] };
-        (gs.polyWalls as any[]).push(poly);
-        const idx = (gs.polyWalls as any[]).length - 1;
-        created.push({ type: 'wallsPoly', object: (gs.polyWalls as any[])[idx], index: idx } as any);
-        if (editorData) {
-          editorData.wallsPoly!.push(JSON.parse(JSON.stringify(poly)));
-        }
-      } else if (conv.targetType === 'waterPoly') {
-        const poly = { points: [...conv.points] };
-        (gs.watersPoly as any[]).push(poly);
-        const idx = (gs.watersPoly as any[]).length - 1;
-        created.push({ type: 'waterPoly', object: (gs.watersPoly as any[])[idx], index: idx } as any);
-        if (editorData) {
-          editorData.waterPoly!.push(JSON.parse(JSON.stringify(poly)));
-        }
-      } else {
-        const poly = { points: [...conv.points] };
-        (gs.sandsPoly as any[]).push(poly);
-        const idx = (gs.sandsPoly as any[]).length - 1;
-        created.push({ type: 'sandPoly', object: (gs.sandsPoly as any[])[idx], index: idx } as any);
-        if (editorData) {
-          editorData.sandPoly!.push(JSON.parse(JSON.stringify(poly)));
-        }
-      }
-      removals[conv.removalType].push(conv.sel.index);
-    }
-
-    for (const key of Object.keys(removals) as Array<'wall' | 'water' | 'sand'>) {
-      const indices = removals[key];
-      if (!indices.length) continue;
-      const arr = key === 'wall' ? (gs.walls as any[]) : key === 'water' ? (gs.waters as any[]) : (gs.sands as any[]);
-      const editorArr = (() => {
-        if (!editorData) return null;
-        if (key === 'wall') return editorData.walls ?? null;
-        if (key === 'water') return editorData.water ?? null;
-        return editorData.sand ?? null;
-      })();
-      indices.sort((a, b) => b - a);
-      for (const idx of indices) {
-        if (idx >= 0 && idx < arr.length) arr.splice(idx, 1);
-        if (editorArr && idx >= 0 && idx < editorArr.length) editorArr.splice(idx, 1);
-      }
-    }
-
-    this.selectedObjects = created;
-    env.setGlobalState(gs);
-    this.syncEditorDataFromGlobals(env);
-    try { env.showToast(`Converted ${conversions.length} rectangle${conversions.length === 1 ? '' : 's'} to polygon${conversions.length === 1 ? '' : 's'}`); } catch {}
+    const newSel = _convertRectanglesToPolygons(
+      this.selectedObjects, target, this.editorLevelData,
+      { pushUndoSnapshot: (d, c) => this.pushUndoSnapshot(d, c), syncEditorDataFromGlobals: (e) => this.syncEditorDataFromGlobals(e) },
+      env,
+    );
+    this.selectedObjects = newSel;
   }
 
   // Convert selected rect-like objects (wall/water/sand) into beveled polygons (octagons) respecting rotation
   private async chamferBevelSelected(): Promise<void> {
     if (!this.env) return;
-    const env = this.env;
-    if (this.selectedObjects.length === 0) { env.showToast('No selection'); return; }
-
-    // Filter eligible rect-like objects
-    const eligible = this.selectedObjects.filter(o => (o.type === 'wall' || o.type === 'water' || o.type === 'sand')) as Array<SelectableObject & { index: number }>;
-    if (eligible.length === 0) { env.showToast('Select wall/water/sand rectangles to chamfer'); return; }
-
-    // Prompt for bevel amount in pixels
-    const defPx = 10;
-    let bevelPx = defPx;
-    try {
-      const s = await env.showPrompt('Bevel amount (pixels):', String(defPx), 'Chamfer/Bevel');
-      if (s === null) return;
-      const v = Math.max(1, Math.floor(Number(s)));
-      if (Number.isFinite(v)) bevelPx = v;
-    } catch {}
-
-    this.pushUndoSnapshot(`Chamfer ${eligible.length} rectangle(s)`);
-
-    const gs = env.getGlobalState();
-    const createdPolys: SelectableObject[] = [];
-
-    // Helper to rotate a point about center
-    const rotP = (x: number, y: number, cx: number, cy: number, rot: number) => {
-      if (!rot) return { x, y };
-      const s = Math.sin(rot), c = Math.cos(rot);
-      const dx = x - cx, dy = y - cy;
-      return { x: cx + dx * c - dy * s, y: cy + dx * s + dy * c };
-    };
-
-    // Build conversions first
-    type Removal = { type: 'wall'|'water'|'sand'; index: number };
-    const removals: Removal[] = [];
-
-    for (const sel of eligible) {
-      const o: any = sel.object as any;
-      const rx = o?.x ?? 0, ry = o?.y ?? 0, rw = o?.w ?? 0, rh = o?.h ?? 0;
-      if (rw <= 0 || rh <= 0) continue;
-      const rot = typeof o?.rot === 'number' ? o.rot : 0;
-      const cx = rx + rw / 2, cy = ry + rh / 2;
-
-      const maxBevel = Math.floor(Math.max(1, Math.min(rw, rh) / 2 - 1));
-      const b = Math.max(1, Math.min(bevelPx, maxBevel));
-
-      // Axis-aligned octagon points before rotation
-      const ptsAx = [
-        { x: rx + b,      y: ry },           // top edge inset from left
-        { x: rx + rw - b, y: ry },           // top edge inset from right
-        { x: rx + rw,     y: ry + b },       // right edge inset from top
-        { x: rx + rw,     y: ry + rh - b },  // right edge inset from bottom
-        { x: rx + rw - b, y: ry + rh },      // bottom edge inset from right
-        { x: rx + b,      y: ry + rh },      // bottom edge inset from left
-        { x: rx,          y: ry + rh - b },  // left edge inset from bottom
-        { x: rx,          y: ry + b }        // left edge inset from top
-      ];
-
-      // Apply rotation
-      const pts = ptsAx.map(p => rotP(p.x, p.y, cx, cy, rot));
-
-      // Optional grid snapping for nicer alignment
-      let gridOn = false, g = 20;
-      try { gridOn = this.showGrid && env.getShowGrid(); g = env.getGridSize(); } catch {}
-      const snap = (n: number) => gridOn ? Math.round(n / g) * g : Math.round(n); // at least whole-pixel snap
-
-      const flat: number[] = [];
-      for (const p of pts) { flat.push(snap(p.x), snap(p.y)); }
-
-      if (sel.type === 'wall') {
-        (gs.polyWalls as any[]).push({ points: flat });
-        createdPolys.push({ type: 'wallsPoly', object: (gs.polyWalls as any[])[(gs.polyWalls as any[]).length - 1], index: (gs.polyWalls as any[]).length - 1 } as any);
-        removals.push({ type: 'wall', index: sel.index });
-      } else if (sel.type === 'water') {
-        (gs.watersPoly as any[]).push({ points: flat });
-        createdPolys.push({ type: 'waterPoly', object: (gs.watersPoly as any[])[(gs.watersPoly as any[]).length - 1], index: (gs.watersPoly as any[]).length - 1 } as any);
-        removals.push({ type: 'water', index: sel.index });
-      } else if (sel.type === 'sand') {
-        (gs.sandsPoly as any[]).push({ points: flat });
-        createdPolys.push({ type: 'sandPoly', object: (gs.sandsPoly as any[])[(gs.sandsPoly as any[]).length - 1], index: (gs.sandsPoly as any[]).length - 1 } as any);
-        removals.push({ type: 'sand', index: sel.index });
-      }
-    }
-
-    // Apply removals (descending indices within each type)
-    const byType: Record<string, number[]> = { wall: [], water: [], sand: [] } as any;
-    for (const r of removals) byType[r.type].push(r.index);
-    for (const key of Object.keys(byType)) {
-      const arr = byType[key];
-      arr.sort((a, b) => b - a);
-      for (const idx of arr) {
-        if (key === 'wall') { if (idx >= 0 && idx < (gs.walls as any[]).length) (gs.walls as any[]).splice(idx, 1); }
-        if (key === 'water') { if (idx >= 0 && idx < (gs.waters as any[]).length) (gs.waters as any[]).splice(idx, 1); }
-        if (key === 'sand')  { if (idx >= 0 && idx < (gs.sands as any[]).length)  (gs.sands as any[]).splice(idx, 1); }
-      }
-    }
-
-    // Select newly created polygons to give feedback
-    this.selectedObjects = createdPolys;
-    env.setGlobalState(gs);
-    this.syncEditorDataFromGlobals(env);
-    env.showToast(`Chamfered ${eligible.length} rectangle(s) into polygons`);
+    const newSel = await _chamferBevelSelected(
+      this.selectedObjects, this.showGrid,
+      { pushUndoSnapshot: (d, c) => this.pushUndoSnapshot(d, c), syncEditorDataFromGlobals: (e) => this.syncEditorDataFromGlobals(e) },
+      this.env,
+    );
+    this.selectedObjects = newSel;
   }
 
   // Align selected objects to edges or centers depending on direction
   private alignSelectedObjects(direction: 'ArrowLeft'|'ArrowRight'|'ArrowUp'|'ArrowDown'|'centerH'|'centerV', env: EditorEnv): void {
-    if (this.selectedObjects.length < 2) return;
-
-    this.pushUndoSnapshot(`Align ${this.selectedObjects.length} object(s)`);
-    const bounds = this.selectedObjects.map(obj => this.getObjectBounds(obj));
-    let targetValue = 0; let isHorizontal = true;
-    switch (direction) {
-      case 'ArrowLeft': targetValue = Math.min(...bounds.map(b => b.x)); isHorizontal = true; break;
-      case 'ArrowRight': targetValue = Math.max(...bounds.map(b => b.x + b.w)); isHorizontal = true; break;
-      case 'ArrowUp': targetValue = Math.min(...bounds.map(b => b.y)); isHorizontal = false; break;
-      case 'ArrowDown': targetValue = Math.max(...bounds.map(b => b.y + b.h)); isHorizontal = false; break;
-      case 'centerH': targetValue = (Math.min(...bounds.map(b => b.x)) + Math.max(...bounds.map(b => b.x + b.w))) / 2; isHorizontal = true; break;
-      case 'centerV': targetValue = (Math.min(...bounds.map(b => b.y)) + Math.max(...bounds.map(b => b.y + b.h))) / 2; isHorizontal = false; break;
-    }
-    const gs = env.getGlobalState();
-    for (let i = 0; i < this.selectedObjects.length; i++) {
-      const obj = this.selectedObjects[i];
-      const b = bounds[i];
-      let dx = 0, dy = 0;
-      if (isHorizontal) {
-        if (direction === 'ArrowLeft') dx = targetValue - b.x;
-        else if (direction === 'ArrowRight') dx = targetValue - (b.x + b.w);
-        else if (direction === 'centerH') dx = targetValue - (b.x + b.w / 2);
-      } else {
-        if (direction === 'ArrowUp') dy = targetValue - b.y;
-        else if (direction === 'ArrowDown') dy = targetValue - (b.y + b.h);
-        else if (direction === 'centerV') dy = targetValue - (b.y + b.h / 2);
-      }
-      this.translateObject(obj, dx, dy, gs);
-    }
-    env.setGlobalState(gs);
-    this.syncEditorDataFromGlobals(env);
-    env.showToast(`Aligned ${this.selectedObjects.length} object(s)`);
+    _alignSelectedObjects(
+      direction, this.selectedObjects, this.overlayTransform,
+      (o) => this.getObjectBounds(o),
+      { pushUndoSnapshot: (d, c) => this.pushUndoSnapshot(d, c), syncEditorDataFromGlobals: (e) => this.syncEditorDataFromGlobals(e) },
+      env,
+    );
   }
 
   // Distribute selected objects evenly along H/V axis
   private distributeSelectedObjects(orientation: 'H' | 'V', env: EditorEnv): void {
-    if (this.selectedObjects.length < 3) return;
-    this.pushUndoSnapshot(`Distribute ${this.selectedObjects.length} object(s) ${orientation === 'H' ? 'horizontally' : 'vertically'}`);
-    const items = this.selectedObjects.map(obj => ({ obj, b: this.getObjectBounds(obj) }));
-    if (orientation === 'H') items.sort((a, b) => (a.b.x + a.b.w / 2) - (b.b.x + b.b.w / 2));
-    else items.sort((a, b) => (a.b.y + a.b.h / 2) - (b.b.y + b.b.h / 2));
-    const first = items[0].b; const last = items[items.length - 1].b;
-    const span = orientation === 'H' ? (last.x + last.w - first.x) : (last.y + last.h - first.y);
-    const totalSize = items.reduce((acc, it) => acc + (orientation === 'H' ? it.b.w : it.b.h), 0);
-    const gaps = items.length - 1; const gapSize = (span - totalSize) / gaps;
-    const gs = env.getGlobalState();
-    for (let i = 1; i < items.length; i++) {
-      const prev = items[i - 1]; const cur = items[i];
-      if (orientation === 'H') {
-        const target = prev.b.x + prev.b.w + gapSize;
-        const dx = target - cur.b.x; this.translateObject(cur.obj, dx, 0, gs); cur.b.x += dx;
-      } else {
-        const target = prev.b.y + prev.b.h + gapSize;
-        const dy = target - cur.b.y; this.translateObject(cur.obj, 0, dy, gs); cur.b.y += dy;
-      }
-    }
-    env.setGlobalState(gs);
-    this.syncEditorDataFromGlobals(env);
+    _distributeSelectedObjects(
+      orientation, this.selectedObjects, this.overlayTransform,
+      (o) => this.getObjectBounds(o),
+      { pushUndoSnapshot: (d, c) => this.pushUndoSnapshot(d, c), syncEditorDataFromGlobals: (e) => this.syncEditorDataFromGlobals(e) },
+      env,
+    );
   }
 
   // Translate helper by type
   private translateObject(obj: SelectableObject, dx: number, dy: number, gs: any): void {
-    const t = obj.type as SelectableObject['type'];
-    const o: any = obj.object as any;
-    if (t === 'overlay') {
-      this.overlayTransform.x += dx;
-      this.overlayTransform.y += dy;
-      return;
-    }
-    if (t === 'wallsPoly' || t === 'waterPoly' || t === 'sandPoly') {
-      const pts: number[] = Array.isArray(o.points) ? o.points : [];
-      for (let i = 0; i + 1 < pts.length; i += 2) { pts[i] += dx; pts[i + 1] += dy; }
-    } else if (t === 'tee') {
-      o.x += dx; o.y += dy; gs.ball.x = o.x; gs.ball.y = o.y;
-    } else if (t === 'cup') {
-      o.x += dx; o.y += dy; gs.hole.x = o.x; gs.hole.y = o.y;
-    } else {
-      if (typeof o.x === 'number') o.x += dx;
-      if (typeof o.y === 'number') o.y += dy;
-    }
+    _translateObject(obj, dx, dy, gs, this.overlayTransform);
   }
 
   // Helper method to finish polygon creation
@@ -6464,367 +5651,27 @@ class LevelEditorImpl implements LevelEditor {
 
   async newLevel(): Promise<void> {
     if (!this.env) return;
-    const env = this.env;
-    const gs = env.getGlobalState();
-    const W = (gs?.WIDTH ?? 800);
-    const H = (gs?.HEIGHT ?? 600);
-    const M = (gs?.COURSE_MARGIN ?? 40);
-    const displayName = this.resolveDisplayName(env);
-
-    const newLevel: Level = {
-      canvas: { width: Math.max(600, Math.min(W, 1600)), height: Math.max(400, Math.min(H, 1200)) },
-      course: { index: 1, total: 1 },
-      par: 3,
-      tee: { x: M + 60, y: Math.floor(H / 2) },
-      cup: { x: W - M - 60, y: Math.floor(H / 2), r: 12 },
-      walls: [],
-      wallsPoly: [],
-      posts: [],
-      bridges: [],
-      water: [],
-      waterPoly: [],
-      sand: [],
-      sandPoly: [],
-      hills: [],
-      decorations: [],
-      meta: { authorId: env.getUserId(), authorName: displayName || undefined, created: new Date().toISOString(), modified: new Date().toISOString() }
-    };
-
-    this.editorCurrentSavedId = null;
-    this.undoStack = [];
-    this.redoStack = [];
-    this.applyLevelToEnv(newLevel, env);
-    env.showToast('New level created');
+    await _newLevel(this._saveLoadContext(), this.env);
   }
 
   async save(): Promise<void> {
     if (!this.env) return;
-    const env = this.env;
-    this.syncEditorDataFromGlobals(env);
-
-    // Ensure meta fields
-    const username = env.getUserId();
-    const displayName = this.resolveDisplayName(env);
-    const level = applyLevelDataFixups({ ...this.editorLevelData });
-    level.meta = level.meta || {};
-    // Do NOT overwrite authorId on normal save; preserve original owner
-    if (!level.meta.created) level.meta.created = new Date().toISOString();
-    level.meta.modified = new Date().toISOString();
-    // Unix timestamp per firebase.md
-    (level.meta as any).lastModified = Date.now();
-    // Ensure meta.title reflects course.title when present
-    if (!level.meta.title) {
-      const ct = level.course?.title?.toString().trim();
-      if (ct) level.meta.title = ct;
-    }
-
-    // Validation before attempting to save
-    const validation = validateLevelData(level);
-    if (!validation.valid) {
-      env.showToast(`Save failed: ${validation.errors.join(', ')}`);
-      return;
-    }
-
-    if (!this.editorCurrentSavedId) {
-      // No existing Firebase ID -> Save As
-      await this.saveAs();
-      return;
-    }
-
-    // Permission check: prevent overwriting others' levels unless admin
-    const userRole = env.getUserRole?.() || 'user';
-    const isAdmin = userRole === 'admin';
-    if (!isAdmin) {
-      try {
-        const existing = await firebaseLevelStore.loadLevel(this.editorCurrentSavedId);
-        const ownerId = existing && (existing as any).meta ? (existing as any).meta.authorId : undefined;
-        // If owner is missing or different, block overwrite for non-admins
-        if (ownerId !== username) {
-          env.showToast('You cannot overwrite a level you do not own. Saving a copy instead.');
-          await this.saveAs();
-          return;
-        }
-      } catch {
-        // If load fails, fall through; Firebase will enforce permissions as a backstop
-      }
-    }
-
-    try {
-      // Fill missing or placeholder authorName with display name.
-      // NOTE: authorId (user ID) is the canonical identity key; authorName is display-only.
-      // Only backfill if authorName is absent or still shows 'Unknown' from old records.
-      if (!level.meta.authorName || level.meta.authorName === 'Unknown') {
-        level.meta.authorName = displayName;
-      }
-
-      const id = await firebaseLevelStore.saveLevel(level, this.editorCurrentSavedId, username);
-      this.editorCurrentSavedId = id;
-      const title = level.course?.title || level.meta?.title || 'Level';
-      env.showToast(`Saved "${title}"`);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
-      console.error('save failed:', msg);
-      env.showToast('Save failed');
-    }
+    await _save(this._saveLoadContext(), this.env);
   }
 
   async saveAs(): Promise<void> {
     if (!this.env) return;
-    const env = this.env;
-    this.syncEditorDataFromGlobals(env);
-
-    const username = env.getUserId();
-    const displayName = this.resolveDisplayName(env);
-    const level = applyLevelDataFixups({ ...this.editorLevelData });
-    level.meta = level.meta || {};
-    // New copy must always be owned by the current user
-    level.meta.authorId = username;
-    // Propagate authorName from environment (fallback to userId)
-    level.meta.authorName = displayName;
-    if (!level.meta.created) level.meta.created = new Date().toISOString();
-    level.meta.modified = new Date().toISOString();
-    (level.meta as any).lastModified = Date.now();
-
-    // Ask for a title and validate it
-    const suggested = (level.course?.title || level.meta?.title || 'Untitled').toString().trim();
-    const rawTitle = await env.showPrompt('Level Title:', suggested, 'Save');
-    if (rawTitle === null) return;
-    const title = String(rawTitle).trim();
-    if (!title) { env.showToast('Please enter a level title.'); return; }
-    if (title.length > 120) { env.showToast('Title too long (max 120 characters).'); return; }
-
-    // Persist title in both course and meta for compatibility
-    level.course = level.course || { index: 1, total: 1 };
-    (level.course as any).title = title || 'Untitled';
-    level.meta = level.meta || {};
-    level.meta.title = title || 'Untitled';
-
-    // Final validation before save
-    {
-      const validation = validateLevelData(level);
-      if (!validation.valid) {
-        env.showToast(`Save failed: ${validation.errors.join(', ')}`);
-        return;
-      }
-    }
-
-    try {
-      const id = await firebaseLevelStore.saveLevel(level, undefined, username);
-      this.editorCurrentSavedId = id;
-      env.showToast(`Saved "${title || 'Untitled'}"`);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
-      console.error('saveAs failed:', msg);
-      env.showToast('Save failed');
-    }
+    await _saveAs(this._saveLoadContext(), this.env);
   }
 
   async openLoadPicker(): Promise<void> {
     if (!this.env) return;
-    const env = this.env;
-    const username = env.getUserId();
-    const userRole = env.getUserRole?.() || 'user';
-    const isAdmin = userRole === 'admin';
-
-    // Load all available levels based on permissions
-    let allEntries: FirebaseLevelEntry[] = [];
-    
-    try {
-      if (isAdmin) {
-        // Admin can see all levels
-        allEntries = await firebaseLevelStore.getAllLevels(username);
-      } else {
-        // Regular users see their own levels + public levels
-        const userLevels = await firebaseLevelStore.getUserLevels(username);
-        const publicLevels = await firebaseLevelStore.getAllLevels(username);
-        // Filter to avoid duplicates and only show accessible levels
-        const userLevelIds = new Set(userLevels.map(l => l.name));
-        const accessiblePublic = publicLevels.filter(l => !userLevelIds.has(l.name));
-        allEntries = [...userLevels, ...accessiblePublic];
-      }
-    } catch (error) {
-      console.error('Failed to load levels for picker:', error);
-      env.showToast('Failed to load levels');
-      return;
-    }
-
-    if (!allEntries || allEntries.length === 0) {
-      env.showToast('No levels found');
-      return;
-    }
-
-    // Prefer the richer Level Browser overlay if available
-    if (typeof env.showLoadLevels === 'function') {
-      const entries = allEntries.map(e => ({
-        id: e.name,
-        title: e.title,
-        author: e.author,
-        source: 'cloud' as const,
-        data: e.data,
-        lastModified: e.lastModified
-      }));
-      const chosen = await env.showLoadLevels(entries);
-      if (!chosen) return;
-      const ok = await env.showConfirm('Load selected level and discard current changes?', 'Load Level');
-      if (!ok) return;
-      const id = (chosen.id ?? chosen.value?.id ?? chosen.value?.name ?? chosen.name) as string;
-      let levelData: any = chosen.data ?? chosen.value?.data;
-      if (typeof levelData === 'string') {
-        try { levelData = JSON.parse(levelData); } catch { levelData = null; }
-      }
-      if (!levelData || typeof levelData !== 'object') {
-        let fetched = await firebaseLevelStore.loadLevel(id, username);
-        if (!fetched && isAdmin) fetched = await firebaseLevelStore.loadLevel(id);
-        if (!fetched) { env.showToast('Failed to load level data'); return; }
-        levelData = fetched;
-      }
-      const fixed = applyLevelDataFixups(levelData);
-      this.applyLevelToEnv(fixed, env);
-      this.editorCurrentSavedId = id;
-      env.showToast(`Loaded "${chosen.title || 'Untitled'}" by ${chosen.author || 'Unknown'}`);
-      return;
-    }
-
-    // Fallback: simple list flow with filters
-    // Categorize levels for filtering
-    // L5-23: Ownership check uses authorId (user ID) only — never compare authorName to a user ID
-    const myLevels = allEntries.filter(e =>
-      (e.data?.meta?.authorId === username) || (!e.data?.meta?.authorId && e.author === username));
-    const otherUserLevels = allEntries.filter(e =>
-      e.data?.meta?.authorId !== username && e.author !== username &&
-      e.author !== 'Unknown' && e.author !== 'Dev');
-    const devLevels = allEntries.filter(e =>
-      e.author === 'Dev' || e.author === 'Unknown' ||
-      (!e.data?.meta?.authorId && !e.data?.meta?.authorName));
-
-    // Create filter options
-    const filterOptions = [
-      { label: `All Levels (${allEntries.length})`, value: 'all' },
-      { label: `My Levels (${myLevels.length})`, value: 'mine' },
-      { label: `Other Users (${otherUserLevels.length})`, value: 'others' },
-      { label: `Dev Levels (${devLevels.length})`, value: 'dev' }
-    ];
-
-    // Show filter selection first
-    const filterChoice = await env.showList('Load Level - Select Filter', filterOptions, 0);
-    if (!filterChoice) return;
-
-    const filterValue = (filterChoice as any)?.value || 'all';
-    
-    // Apply filter
-    let filteredEntries: FirebaseLevelEntry[];
-    switch (filterValue) {
-      case 'mine':
-        filteredEntries = myLevels;
-        break;
-      case 'others':
-        filteredEntries = otherUserLevels;
-        break;
-      case 'dev':
-        filteredEntries = devLevels;
-        break;
-      default:
-        filteredEntries = allEntries;
-    }
-
-    if (filteredEntries.length === 0) {
-      env.showToast('No levels found for selected filter');
-      return;
-    }
-
-    // Sort by last modified (newest first)
-    filteredEntries.sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
-
-    // Create level selection items
-    const items = filteredEntries.map((e) => ({
-      label: `${e.title} by ${e.author} (${new Date(e.lastModified || 0).toLocaleDateString()})`,
-      value: e
-    }));
-
-    const chosen = await env.showList('Load Level - Select Level', items, 0);
-    if (!chosen) return;
-
-    const ok = await env.showConfirm('Load selected level and discard current changes?', 'Load Level');
-    if (!ok) return;
-
-    const chosenItem: any = chosen as any;
-    const le: FirebaseLevelEntry = (chosenItem && chosenItem.value) ? chosenItem.value : (chosen as FirebaseLevelEntry);
-    
-    // Load level data
-    let levelData: any = (le as any)?.data ?? (chosenItem && chosenItem.value ? chosenItem.value.data : undefined);
-    if (typeof levelData === 'string') {
-      try {
-        levelData = JSON.parse(levelData);
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : String(e);
-        console.warn('Level data JSON string parse failed, will refetch:', msg);
-        levelData = null;
-      }
-    }
-
-    if (!levelData || typeof levelData !== 'object') {
-      // Fallback: fetch the full level by ID from Firebase
-      let fetched = await firebaseLevelStore.loadLevel(le.name, username);
-      if (!fetched && isAdmin) {
-        // Admin fallback: try without user scope
-        fetched = await firebaseLevelStore.loadLevel(le.name);
-      }
-      if (!fetched) {
-        env.showToast('Failed to load level data');
-        return;
-      }
-      levelData = fetched;
-    }
-
-    const fixed = applyLevelDataFixups(levelData);
-    this.applyLevelToEnv(fixed, env);
-    this.editorCurrentSavedId = le.name; // Firebase ID
-    env.showToast(`Loaded "${le.title}" by ${le.author}`);
+    await _openLoadPicker(this._saveLoadContext(), this.env);
   }
 
   async openDeletePicker(): Promise<void> {
     if (!this.env) return;
-    const env = this.env;
-    const username = env.getUserId();
-
-    // E2-02: Await getUserLevels with explicit error handling
-    let entries: FirebaseLevelEntry[];
-    try {
-      entries = await firebaseLevelStore.getUserLevels(username);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
-      console.error('openDeletePicker: getUserLevels failed', msg);
-      env.showToast('Failed to load levels');
-      return;
-    }
-
-    if (!entries || entries.length === 0) {
-      env.showToast('No user levels to delete');
-      return;
-    }
-
-    const items = entries.map((e) => ({
-      label: `${e.title}`,
-      value: e
-    }));
-
-    const chosen = await env.showList('Delete Level', items, 0);
-    if (!chosen) return;
-
-    const chosenDelItem: any = chosen as any;
-    const le: FirebaseLevelEntry = (chosenDelItem && chosenDelItem.value) ? chosenDelItem.value : (chosen as FirebaseLevelEntry);
-    const ok = await env.showConfirm(`Permanently delete "${le.title}"?`, 'Delete Level');
-    if (!ok) return;
-
-    try {
-      await firebaseLevelStore.deleteLevel(le.name, username);
-      if (this.editorCurrentSavedId === le.name) this.editorCurrentSavedId = null;
-      env.showToast(`Deleted "${le.title}"`);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
-      console.error('openDeletePicker: deleteLevel failed', msg);
-      env.showToast('Delete failed');
-    }
+    await _openDeletePicker(this._saveLoadContext(), this.env);
   }
 
   async importLevel(): Promise<void> {
@@ -7146,13 +5993,7 @@ class LevelEditorImpl implements LevelEditor {
 
   async testLevel(): Promise<void> {
     if (!this.env) return;
-    const env = this.env;
-    this.syncEditorDataFromGlobals(env);
-    if (typeof env.testLevel === 'function') {
-      await env.testLevel(this.editorLevelData);
-    } else {
-      env.showToast('Test not supported in this build');
-    }
+    await _testLevel(this._saveLoadContext(), this.env);
   }
 
   async suggestCup(): Promise<void> {

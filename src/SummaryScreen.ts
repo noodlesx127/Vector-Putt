@@ -155,9 +155,9 @@ export function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
   const layout = getSummaryLayout();
   let { panelX, panelY, panelW, panelH, contentX, contentY, contentW, contentH } = layout;
 
-  ctx.fillStyle = 'rgba(20, 30, 40, 0.95)';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
   ctx.fillRect(panelX, panelY, panelW, panelH);
-  ctx.strokeStyle = 'rgba(100, 150, 200, 0.55)';
+  ctx.strokeStyle = '#cfd2cf';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(panelX + 0.5, panelY + 0.5, panelW - 1, panelH - 1);
 
@@ -165,7 +165,7 @@ export function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.font = '28px system-ui, sans-serif';
+  ctx.font = '24px system-ui, sans-serif';
   ctx.fillText(title, panelX + panelW / 2, panelY + 18);
 
   const profile = _deps.getUserProfile();
@@ -181,13 +181,17 @@ export function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
   if (summaryMode === 'course') {
     const elapsed = courseTimes.reduce<number>((sum, t) => sum + (typeof t === 'number' ? t : 0), 0);
     const durationText = elapsed > 0 ? `${Math.floor(elapsed / 60000)}m ${(Math.floor(elapsed / 1000) % 60).toString().padStart(2, '0')}s` : '—';
-    ctx.fillText(`Course: ${courseInfo.title || 'Untitled Course'}`, metaX, metaY);
+    const courseTitle = courseInfo.title || 'Untitled Course';
+    const truncatedCourse = courseTitle.length > 45 ? courseTitle.slice(0, 44) + '…' : courseTitle;
+    ctx.fillText(`Course: ${truncatedCourse}`, metaX, metaY);
     metaY += 20;
     ctx.fillText(`Total Time: ${durationText}`, metaX, metaY);
     metaY += 20;
     metaBottom = metaY;
   } else {
-    ctx.fillText(`Level: ${courseInfo.title || 'User Level'}`, metaX, metaY);
+    const levelTitle = courseInfo.title || 'User Level';
+    const truncatedLevel = levelTitle.length > 45 ? levelTitle.slice(0, 44) + '…' : levelTitle;
+    ctx.fillText(`Level: ${truncatedLevel}`, metaX, metaY);
     metaY += 20;
     const s = courseScores[currentLevelIndex] ?? strokes;
     ctx.fillText(`Strokes: ${s}`, metaX, metaY);
@@ -207,7 +211,7 @@ export function renderSummaryScreen(ctx: CanvasRenderingContext2D): void {
 
   ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
   ctx.fillRect(contentX, contentY, contentW, contentH);
-  ctx.strokeStyle = 'rgba(100, 150, 200, 0.35)';
+  ctx.strokeStyle = 'rgba(207, 210, 207, 0.35)';
   ctx.strokeRect(contentX + 0.5, contentY + 0.5, contentW - 1, contentH - 1);
 
   ctx.save();

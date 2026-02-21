@@ -9,8 +9,8 @@ Canonical colors used by Vector Putt. Keep this file in sync with `src/main.ts` 
 - fairwayLine: `#0b3b14` — Fairway outline (2px stroke on rectangles and bridges).
 - holeFill: `#0a1a0b` — Cup interior.
 - holeRim: `#0f3f19` — Cup rim stroke (2px).
-- hudText: `#111111` — HUD text on mustard table background.
-- hudBg: `#0d1f10` — Reserved for future HUD panels (currently HUD uses table background).
+- hudText: `#ffffff` — HUD text on dark strip (rgba(0,0,0,0.65)).
+- hudBg: `#0d1f10` — Reserved for future HUD panels.
 
 ## Terrain
 - waterFill: `#1f6dff` — Water bodies.
@@ -26,6 +26,8 @@ Canonical colors used by Vector Putt. Keep this file in sync with `src/main.ts` 
 - white: `#ffffff` — General UI text/buttons, ball fill, menu labels.
 - lightGray: `#cfd2cf` — Button borders (non-hover), putter shaft, etc.
 - accentRed: `#d11e2a` — Menu flag and flower centers.
+- disabledBorder: `rgba(207,210,207,0.4)` — Disabled button border (lightGray at reduced opacity).
+- disabledFill: `rgba(255,255,255,0.05)` — Disabled button fill.
 - overlays: `rgba(0,0,0,0.10–0.65)` — Various scrims and gradients; water ripples use animated `rgba(255,255,255,alpha)`.
 
 ## Outlines and styles

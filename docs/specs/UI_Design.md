@@ -64,7 +64,7 @@ const panelY = (HEIGHT - panelH) / 2;
 - **Primary**: `system-ui, sans-serif` - Native system fonts for consistency
 
 #### Font Sizes and Weights
-- **Panel titles**: `24px` - Large, prominent headings
+- **Panel titles**: `24px` - Large, prominent headings (applies to all panels including Admin Menu, Game Settings, Level Management, Options, and overlay modals)
 - **Section headers**: `20px` - Course Creator overlay titles
 - **List items**: `16px` - Primary content text
 - **Metadata**: `12px` - Secondary information

@@ -106,7 +106,7 @@ const COLORS = {
   wallStroke: '#bdbdbd',
   holeFill: '#0a1a0b',
   holeRim:  '#0f3f19',
-  hudText: '#111111',
+  hudText: '#ffffff',
   hudBg: '#0d1f10',
   waterFill: '#1f6dff',
   waterStroke: '#1348aa',

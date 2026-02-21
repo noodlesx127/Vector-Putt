@@ -440,7 +440,7 @@ function clampToFairway(x: number, y: number): { x: number; y: number } {
 
 // Boot-time dev diagnostics
 if (import.meta.env.DEV) {
-  console.log('[DEV] App boot.');
+  console.debug('[DEV] App boot.');
 }
 
 // Fixed logical size
@@ -530,13 +530,16 @@ const COLORS = {
   wallStroke: '#bdbdbd', // wall outline
   holeFill: '#0a1a0b',   // cup interior
   holeRim:  '#0f3f19',   // cup rim color
-  hudText: '#111111',    // dark text on mustard background (matches screenshots)
+  hudText: '#ffffff',    // white text on dark HUD strip (rgba(0,0,0,0.65))
   hudBg: '#0d1f10',
   // Terrain colors
   waterFill: '#1f6dff',
   waterStroke: '#1348aa',
   sandFill: '#d4b36a',
-  sandStroke: '#a98545'
+  sandStroke: '#a98545',
+  // Disabled-state tokens
+  disabledBorder: 'rgba(207,210,207,0.4)',  // lightGray at reduced opacity
+  disabledFill:   'rgba(255,255,255,0.05)',
 } as const;
 
 // Initialize level thumbnail module with color palette and firebase accessors
@@ -1781,7 +1784,7 @@ async function startCourseFromFile(courseJsonPath: string): Promise<void> {
       // Ensure first two levels are loaded before switching to play
       await Promise.all([
         loadLevel(levelPaths[0]),
-        (levelPaths[1] ? fetch(levelPaths[1]).then((r) => r.json()).then((lvl: Level) => { levelCache.set(levelPaths[1], lvl); }).catch(() => { /* non-critical prefetch: failure is safe to ignore, level will be fetched on demand */ }) : Promise.resolve())
+        (levelPaths[1] ? fetch(levelPaths[1]).then((r) => r.json()).then((lvl: Level) => { levelCache.set(levelPaths[1], lvl); }).catch((err: unknown) => { console.warn('[preload] level prefetch failed (non-fatal):', err); }) : Promise.resolve())
       ]);
       // Set state to play after content is ready.
       // loadLevel() already sets gameState = 'play' internally; this re-assignment
@@ -3416,7 +3419,12 @@ function handleCanvasWheel(e: WheelEvent): void {
     return;
   }
 }
-canvas.addEventListener('wheel', handleCanvasWheel, { capture: true, passive: false });
+
+// Guard against duplicate registration under Vite HMR — see P4-H2
+let _listenersRegistered = false;
+if (!_listenersRegistered) {
+  canvas.addEventListener('wheel', handleCanvasWheel, { capture: true, passive: false });
+}
 
 // Dev-only: toggle bank-shot preview (robust across targets with per-event guard)
 function handleDevPreviewToggle(e: KeyboardEvent): void {
@@ -3432,10 +3440,12 @@ function handleDevPreviewToggle(e: KeyboardEvent): void {
 }
 // handleDevPreviewToggle is called via handleGlobalKeyDown (registered once at bottom of file)
 // Also listen on canvas and for keyup/keypress variants to improve capture during drags
-canvas.addEventListener('keydown', handleDevPreviewToggle as any);
-window.addEventListener('keyup', (e) => handleDevPreviewToggle(e as any));
-document.addEventListener('keypress', (e) => handleDevPreviewToggle(e as any));
-canvas.addEventListener('keypress', (e) => handleDevPreviewToggle(e as any));
+if (!_listenersRegistered) {
+  canvas.addEventListener('keydown', handleDevPreviewToggle as any);
+  window.addEventListener('keyup', (e) => handleDevPreviewToggle(e as any));
+  document.addEventListener('keypress', (e) => handleDevPreviewToggle(e as any));
+  canvas.addEventListener('keypress', (e) => handleDevPreviewToggle(e as any));
+}
 
 // Lightweight diagnostic for any key B receipt (dev only)
 function devLogAnyB(e: KeyboardEvent): void {
@@ -3446,7 +3456,9 @@ function devLogAnyB(e: KeyboardEvent): void {
   }
 }
 // devLogAnyB keydown is called via handleGlobalKeyDown; keep only the keyup for extra diagnostics
-window.addEventListener('keyup', devLogAnyB);
+if (!_listenersRegistered) {
+  window.addEventListener('keyup', devLogAnyB);
+}
 
 // Level Editor keyboard shortcuts: delegated to levelEditor module
 function handleLevelEditorKeys(e: KeyboardEvent): void {
@@ -4054,9 +4066,9 @@ function draw(): void {
       ctx.save();
       ctx.font = '10px system-ui, sans-serif';
       ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
+      ctx.textBaseline = 'bottom';
       ctx.fillStyle = 'rgba(255,255,255,0.5)';
-      ctx.fillText('DEV', 6, 4);
+      ctx.fillText('DEV', 6, HEIGHT - 8);
       ctx.restore();
     })();
     // Username input
@@ -4260,7 +4272,7 @@ function draw(): void {
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.font = 'bold 28px system-ui, sans-serif';
+    ctx.font = 'bold 24px system-ui, sans-serif';
     ctx.fillText('Admin Menu', panelX + panelW/2, panelY + 40);
     
     // Menu buttons
@@ -4323,7 +4335,7 @@ function draw(): void {
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.font = 'bold 28px system-ui, sans-serif';
+    ctx.font = 'bold 24px system-ui, sans-serif';
     ctx.fillText('Game Settings', panelX + panelW/2, panelY + 30);
     
     // Helper to draw a setting row with -, slider, + controls
@@ -4442,7 +4454,7 @@ function draw(): void {
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.font = 'bold 28px system-ui, sans-serif';
+    ctx.font = 'bold 24px system-ui, sans-serif';
     ctx.fillText('Level Management', panelX + panelW/2, panelY + 30);
     
     // Level count
@@ -5304,7 +5316,7 @@ function draw(): void {
     // Title
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    ctx.font = '28px system-ui, sans-serif';
+    ctx.font = '24px system-ui, sans-serif';
     ctx.fillText('Options', panelX + panelW / 2, panelY + 20);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     ctx.font = '18px system-ui, sans-serif';
@@ -6091,7 +6103,7 @@ function draw(): void {
       return `${diff} Over`;
     })();
     const text = `${label}!  Strokes ${strokes}  (Par ${courseInfo.par})`;
-    ctx.font = '28px system-ui, sans-serif';
+    ctx.font = '28px system-ui, sans-serif'; // decorative banner, not a panel title — intentionally larger
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
@@ -6146,7 +6158,7 @@ function draw(): void {
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.font = '28px system-ui, sans-serif';
+    ctx.font = '24px system-ui, sans-serif';
     ctx.fillText('Pause Menu', pr.x + pr.w/2, pr.y + 20);
     // Info + shortcuts
     ctx.font = '16px system-ui, sans-serif';
@@ -6471,7 +6483,7 @@ function preloadLevelByIndex(i: number): void {
   fetch(path)
     .then((res) => res.json())
     .then((lvl: Level) => { levelCache.set(path, lvl); })
-    .catch(() => { /* non-critical prefetch: level will be fetched on demand if cache miss */ });
+    .catch((err: unknown) => { console.warn('[preload] level prefetch failed (non-fatal):', err); });
 
 }
 
@@ -6748,7 +6760,7 @@ function handleGlobalKeyDown(e: KeyboardEvent): void {
   if (import.meta.env.DEV) {
     const k = (e.key || '').toLowerCase();
     if (k === 'b') {
-      if (import.meta.env.DEV) console.log('[DEV] key event for B received:', e.type);
+      console.debug('[DEV] key event for B received:', e.type);
     }
   }
 
@@ -6778,4 +6790,7 @@ function handleGlobalKeyDown(e: KeyboardEvent): void {
   handleUsersSearchKey(e);
   handleGameStateKeyDown(e);
 }
-window.addEventListener('keydown', handleGlobalKeyDown, true);
+if (!_listenersRegistered) {
+  window.addEventListener('keydown', handleGlobalKeyDown, true);
+  _listenersRegistered = true;
+}

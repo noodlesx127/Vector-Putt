@@ -1293,15 +1293,23 @@ export function showUiLoadLevels(levels: Array<{ id: string; title: string; auth
 
 
 // --- Render global overlays (toasts + modal panels) ---
+// Disabled-state tokens (mirrors COLORS.disabledBorder / disabledFill from main.ts)
+const DISABLED_BORDER = 'rgba(207,210,207,0.4)';
+const DISABLED_FILL   = 'rgba(255,255,255,0.05)';
+
 export function renderGlobalOverlays(): void {
   const ctx = _deps.getCtx();
   // Draw toasts (top-right stack) and cull expired
   {
     const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
     setUiToasts(getUiToasts().filter(t => t.expiresAt > now));
+    const boxH = 24;
+    const toastGap = 8;
+    const maxVisible = Math.floor((_deps.getHEIGHT() - 24) / (boxH + toastGap));
+    const visibleToasts = getUiToasts().slice(0, maxVisible);
     let ty = 12;
-    for (const t of getUiToasts()) {
-      const padX = 12, padY = 8, boxH = 24;
+    for (const t of visibleToasts) {
+      const padX = 12;
       ctx.font = '14px system-ui, sans-serif';
       const textW = Math.min(_deps.getWIDTH() - 40, ctx.measureText(t.message).width);
       const boxW = Math.min(_deps.getWIDTH() - 40, Math.max(140, textW + padX * 2));
@@ -1316,7 +1324,7 @@ export function renderGlobalOverlays(): void {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(t.message, x + padX, y + boxH / 2 + 0.5);
-      ty += boxH + 8;
+      ty += boxH + toastGap;
     }
   }
 
@@ -1359,10 +1367,9 @@ export function renderGlobalOverlays(): void {
     // Update stored position to clamped values to avoid drift
     getUiOverlay().posX = px;
     getUiOverlay().posY = py;
-    // panel background and border per UI_Design.md
-    const isCoursePanels = (getUiOverlay().kind === 'courseEditor' || getUiOverlay().kind === 'courseCreator');
-    const panelBg = isCoursePanels ? 'rgba(0,0,0,0.85)' : 'rgba(20,30,40,0.95)';
-    const panelBorder = isCoursePanels ? '#cfd2cf' : 'rgba(100,150,200,0.5)';
+    // panel background and border per UI_Design.md — unified gray-border standard
+    const panelBg = 'rgba(0,0,0,0.85)';
+    const panelBorder = '#cfd2cf';
     ctx.fillStyle = panelBg;
     ctx.fillRect(px, py, panelW, panelH);
     ctx.strokeStyle = panelBorder;
@@ -1373,7 +1380,8 @@ export function renderGlobalOverlays(): void {
     let cy = py + pad;
     // title
     if (hasTitle) {
-      const centerTitle = !isCoursePanels; // center titles for standard panels
+      const isCoursePanelKind = (getUiOverlay().kind === 'courseEditor' || getUiOverlay().kind === 'courseCreator');
+      const centerTitle = !isCoursePanelKind; // center titles for standard panels
       ctx.font = '24px system-ui, sans-serif';
       ctx.textAlign = centerTitle ? 'center' : 'left';
       if (centerTitle) ctx.fillText(getUiOverlay().title!, px + panelW / 2, cy);
@@ -1935,18 +1943,18 @@ export function renderGlobalOverlays(): void {
       const cancelX = px + panelW - pad - bw;
       const canLoad = filtered.length > 0;
       const loadHover = getUiOverlay().hoverBtn === 'load';
-      ctx.fillStyle = canLoad ? (loadHover ? 'rgba(120,170,220,0.95)' : 'rgba(100,150,200,0.80)') : 'rgba(100,100,100,0.20)';
+      ctx.fillStyle = canLoad ? (loadHover ? 'rgba(120,170,220,0.95)' : 'rgba(100,150,200,0.80)') : DISABLED_FILL;
       ctx.fillRect(loadX, by, bw, bh);
-      ctx.strokeStyle = canLoad ? (loadHover ? 'rgba(120,170,220,0.95)' : 'rgba(100,150,200,0.80)') : '#666666'; ctx.lineWidth = 1.5; ctx.strokeRect(loadX, by, bw, bh);
+      ctx.strokeStyle = canLoad ? (loadHover ? 'rgba(120,170,220,0.95)' : 'rgba(100,150,200,0.80)') : DISABLED_BORDER; ctx.lineWidth = 1.5; ctx.strokeRect(loadX, by, bw, bh);
       ctx.fillStyle = canLoad ? '#ffffff' : '#999999'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
       ctx.fillText('Load', loadX + bw/2, by + bh/2 + 0.5);
       if (canLoad) getOverlayHotspots().push({ kind: 'btn', action: 'load', x: loadX, y: by, w: bw, h: bh });
 
       if (!isEditor) {
         const playHover = getUiOverlay().hoverBtn === 'play';
-        ctx.fillStyle = canLoad ? (playHover ? 'rgba(136,212,255,0.95)' : 'rgba(136,212,255,0.80)') : 'rgba(100,100,100,0.20)';
+        ctx.fillStyle = canLoad ? (playHover ? 'rgba(136,212,255,0.95)' : 'rgba(136,212,255,0.80)') : DISABLED_FILL;
         ctx.fillRect(playX, by, bw, bh);
-        ctx.strokeStyle = canLoad ? (playHover ? '#88d4ff' : '#88d4ff') : '#666666'; ctx.lineWidth = 1.5; ctx.strokeRect(playX, by, bw, bh);
+        ctx.strokeStyle = canLoad ? (playHover ? '#88d4ff' : '#88d4ff') : DISABLED_BORDER; ctx.lineWidth = 1.5; ctx.strokeRect(playX, by, bw, bh);
         ctx.fillStyle = canLoad ? '#0b3b14' : '#999999'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
         ctx.fillText('Play', playX + bw/2, by + bh/2 + 0.5);
         if (canLoad) getOverlayHotspots().push({ kind: 'btn', action: 'play', x: playX, y: by, w: bw, h: bh });
@@ -2155,9 +2163,9 @@ export function renderGlobalOverlays(): void {
       // Remove Level button
       const removeBtnW = 120;
       const hasSelection = (getUiOverlay().selectedLevelIndex ?? -1) >= 0;
-      ctx.fillStyle = hasSelection ? 'rgba(255,0,0,0.2)' : 'rgba(100,100,100,0.2)';
+      ctx.fillStyle = hasSelection ? 'rgba(255,0,0,0.2)' : DISABLED_FILL;
       ctx.fillRect(buttonX, buttonY, removeBtnW, buttonH);
-      ctx.strokeStyle = hasSelection ? '#ff0000' : '#666666';
+       ctx.strokeStyle = hasSelection ? '#ff0000' : DISABLED_BORDER;
       ctx.lineWidth = 1;
       ctx.strokeRect(buttonX + 0.5, buttonY + 0.5, removeBtnW - 1, buttonH - 1);
       ctx.fillStyle = hasSelection ? '#ffffff' : '#999999';
@@ -2273,7 +2281,7 @@ export function renderGlobalOverlays(): void {
         // Scrollbar track
         ctx.fillStyle = 'rgba(255,255,255,0.1)';
         ctx.fillRect(scrollbarX, scrollbarY, scrollbarW, scrollbarH);
-        ctx.strokeStyle = '#666666';
+        ctx.strokeStyle = DISABLED_BORDER;
         ctx.lineWidth = 1;
         ctx.strokeRect(scrollbarX + 0.5, scrollbarY + 0.5, scrollbarW - 1, scrollbarH - 1);
         
@@ -2332,9 +2340,9 @@ export function renderGlobalOverlays(): void {
       // Edit Course button (only enabled if a course is selected)
       const editBtnW = 120;
       const hasSelection = (getUiOverlay().selectedCourseIndex ?? -1) >= 0 && (getUiOverlay().selectedCourseIndex ?? -1) < courses.length;
-      ctx.fillStyle = hasSelection ? 'rgba(0,128,255,0.2)' : 'rgba(100,100,100,0.2)';
+      ctx.fillStyle = hasSelection ? 'rgba(0,128,255,0.2)' : DISABLED_FILL;
       ctx.fillRect(buttonX, buttonY, editBtnW, buttonH);
-      ctx.strokeStyle = hasSelection ? '#0080ff' : '#666666';
+      ctx.strokeStyle = hasSelection ? '#0080ff' : DISABLED_BORDER;
       ctx.lineWidth = 1;
       ctx.strokeRect(buttonX + 0.5, buttonY + 0.5, editBtnW - 1, buttonH - 1);
       ctx.fillStyle = hasSelection ? '#ffffff' : '#999999';
@@ -2361,9 +2369,9 @@ export function renderGlobalOverlays(): void {
       
       // Delete Course button
       const deleteBtnW = 120;
-      ctx.fillStyle = hasSelection ? 'rgba(139,0,0,0.3)' : 'rgba(100,100,100,0.2)';
+      ctx.fillStyle = hasSelection ? 'rgba(139,0,0,0.3)' : DISABLED_FILL;
       ctx.fillRect(buttonX, buttonY, deleteBtnW, buttonH);
-      ctx.strokeStyle = hasSelection ? '#8b0000' : '#666666';
+      ctx.strokeStyle = hasSelection ? '#8b0000' : DISABLED_BORDER;
       ctx.lineWidth = 1;
       ctx.strokeRect(buttonX + 0.5, buttonY + 0.5, deleteBtnW - 1, buttonH - 1);
       ctx.fillStyle = hasSelection ? '#ffffff' : '#999999';

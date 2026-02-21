@@ -3,7 +3,21 @@
 This file tracks current focus, next steps, decisions, and planned work. Completed/Changed/Fixes are recorded in `CHANGELOG.md`.
 
 ## Current Focus (2026-02-21)
-- Wave 6 Bug Sweep complete — post-review hardening pass finished; all issues resolved.
+- UI/UX Audit complete — all 9 items from `docs/UI_AUDIT.md` addressed.
+
+## Progress (2026-02-21) — UI/UX Audit: all 9 audit items resolved (A-01 through A-09)
+
+- **A-04 — Test overlay confirmed gated**: `testOverlay()` and the `Shift+T` listener were already inside `isDevBuild()` guards — no change needed, confirmed safe. (`src/main.ts`)
+- **A-03 — `COLORS.hudText` corrected to `#ffffff`**: Fixed mismatch between `PALETTE.md` (which stated `#111111`) and actual HUD rendering on dark strip. Updated `src/main.ts`, `src/editor/levelEditor.ts`, and `docs/specs/PALETTE.md`. (`src/main.ts`, `src/editor/levelEditor.ts`, `docs/specs/PALETTE.md`)
+- **A-01 — Modal panel styles unified to gray-border standard**: Removed the `isCoursePanels` branching in `src/OverlayManager.ts`; all modals (confirm, prompt, list, dndList, loadLevels) now use `rgba(0,0,0,0.85)` background and `#cfd2cf` border at 1.5px. Interactive accent colors (blue selections, red danger, green success) preserved. `src/SummaryScreen.ts` also unified. (`src/OverlayManager.ts`, `src/SummaryScreen.ts`)
+- **A-02 — `disabledBorder`/`disabledFill` tokens defined**: Added `COLORS.disabledBorder: 'rgba(207,210,207,0.4)'` and `COLORS.disabledFill: 'rgba(255,255,255,0.05)'`; replaced all hardcoded `#666666` disabled-button borders in `src/OverlayManager.ts` with the token. Documented in `docs/specs/PALETTE.md`. (`src/main.ts`, `src/OverlayManager.ts`, `docs/specs/PALETTE.md`)
+- **A-07 — Typography standardized to 24px**: Admin Menu, Game Settings, Level Management, Options, and Summary Screen panel titles reduced from 28px to 24px. Decorative post-hole banners (e.g., "Birdie!") intentionally kept at 28px. `docs/specs/UI_Design.md` updated to confirm 24px applies to all panel titles. (`src/main.ts`, `src/SummaryScreen.ts`, `docs/specs/UI_Design.md`)
+- **A-06 — Toast stacking capped for small viewports**: Added `maxVisible` calculation in `src/OverlayManager.ts` so toasts never overflow the canvas height. (`src/OverlayManager.ts`)
+- **A-08 — Summary screen title truncation**: Course and level titles truncated to 45 characters with `'…'` in `src/SummaryScreen.ts` to prevent overflow on narrow viewports. (`src/SummaryScreen.ts`)
+- **A-05 — DEV badge repositioned to bottom-left**: Moved from `(6, 4)` top-left to `(6, HEIGHT - 8)` bottom-left to avoid overlap with the HUD Menu button. (`src/main.ts`)
+- All 196 tests pass; production build succeeds.
+
+## Wave 6 Bug Sweep complete — post-review hardening pass finished; all issues resolved.
 
 ## Progress (2026-02-21) — Post-review hardening: security, access-control, and UX correctness
 
